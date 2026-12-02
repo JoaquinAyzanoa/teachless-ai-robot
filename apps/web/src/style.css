@@ -123,6 +123,15 @@ label { display: grid; gap: 5px; }
 .trace-step[data-outcome=inconclusive] .trace-outcome { color: #804b0d; }
 .trace-step-content p, .activity-error { margin: 4px 0 0; font-size: .75rem; }
 .trace-sources { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+.trace-code { margin-top: 5px; font-size: .75rem; }
+.trace-code summary { width: fit-content; padding: 3px 6px; border-radius: 6px; color: #2b527f; cursor: pointer; }
+.trace-code summary:hover { background: #eaf2ff; }
+.trace-code summary svg { margin-inline: 5px; vertical-align: text-bottom; }
+.trace-code pre { margin: 6px 0 0; max-height: 280px; overflow: auto; padding: 10px 12px; tab-size: 4;
+  border: 1px solid #dbe7f8; border-radius: 8px; background: #f5f9ff; color: var(--navy);
+  font: .75rem/1.5 ui-monospace, monospace; }
+.trace-code-error { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; color: var(--error); }
+.trace-code-error button { font-size: inherit; padding: 3px 8px; }
 .activity-error { color: var(--error); }
 .review { border: 1px solid #d7e3f2; border-radius: 12px; padding: 12px; background: #f8fbff; }
 .review-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--navy); font-size: .86rem; }

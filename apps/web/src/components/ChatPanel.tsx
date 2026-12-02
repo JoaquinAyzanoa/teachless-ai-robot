@@ -184,7 +184,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const activity = activities.get(seq);
         if (user || response || activity) return <Fragment key={seq}>
           {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />}
-          {activity && <ChatActivity activity={activity} copy={copy} locale={locale}
+          {activity && <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
             invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />}
         </Fragment>;
         const requested = custom(event, "review.requested");

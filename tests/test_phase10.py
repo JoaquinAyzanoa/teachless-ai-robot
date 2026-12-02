@@ -154,6 +154,7 @@ def test_step_upload_previews_and_chat_starts_a_verified_drawing(tmp_path, monke
 
     class CADProvider:
         count = 0
+        executed_source = ""
 
         async def complete(self, prompt, messages, tools):
             self.count += 1
@@ -167,6 +168,7 @@ def test_step_upload_previews_and_chat_starts_a_verified_drawing(tmp_path, monke
                 ),
                 "parameters_mm": {"length": 100, "left": 9 if self.count == 1 else 8, "right": 8},
             }
+            self.executed_source = args["script"]
             return "tool_use", [{"type": "tool_use", "name": "submit_result",
                                  "id": f"build-{self.count}", "input": args}]
 
@@ -174,7 +176,12 @@ def test_step_upload_previews_and_chat_starts_a_verified_drawing(tmp_path, monke
     result = asyncio.run(run_job(jobs, store, job, provider))
     assert provider.count == 2
     assert publish(jobs, job, result) == "completed"
-    assert result.events[0]["value"]["passed"]
+    reconstruction = result.events[0]["value"]
+    assert reconstruction["passed"]
+    proposal = client.get(f"{url}/artifacts/{reconstruction['cad_proposal']}")
+    assert proposal.status_code == 200 and proposal.headers["content-type"] == "application/json"
+    assert proposal.json()["script"] == provider.executed_source
+    assert proposal.json()["parameters_mm"] == {"length": 100, "left": 8, "right": 8}
     drawing = result.events[-1]["value"]
     assert drawing["auto_open"] and drawing["requested_in_chat"] and drawing["source_id"] == source_id
     playback = jobs.claim()

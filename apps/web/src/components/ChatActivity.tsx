@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Locale } from "../api/session";
+import { useEffect, useState } from "react";
+import { request, type Locale } from "../api/session";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import type { Copy } from "../i18n/text";
 import { actorLabels, traceStatus, traceTitle, type Activity, type Actor, type Outcome, type Step } from "../state/executionTrace";
@@ -36,8 +36,44 @@ const outcomeLabels: Record<Outcome, keyof Copy> = {
   interrupted: "interrupted",
 };
 
-function StepRow({ step, copy, locale, onEvidence }: {
-  step: Step; copy: Copy; locale: Locale; onEvidence: (target: EvidenceTarget) => void;
+type CadProposal = { script: string; parameters_mm?: Record<string, number> };
+
+function CadQueryCode({ session, artifactId, copy }: { session: string; artifactId: string; copy: Copy }) {
+  const [expanded, setExpanded] = useState(false);
+  const [proposal, setProposal] = useState<CadProposal>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!expanded || proposal || failed) return;
+    const controller = new AbortController();
+    request<CadProposal>(`/sessions/${session}/artifacts/${encodeURIComponent(artifactId)}`, {
+      signal: controller.signal,
+    }).then((result) => {
+      if (typeof result?.script !== "string") throw new Error("Missing CadQuery source");
+      if (!controller.signal.aborted) setProposal(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [artifactId, expanded, failed, proposal, session]);
+
+  return <details className="trace-code" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary><TraceIcon name="tool" size={14} />{copy.cadCode}</summary>
+    {expanded && (proposal ? <>
+      <pre tabIndex={0} aria-label={copy.cadCode}><code>{proposal.script}</code></pre>
+      {proposal.parameters_mm && Object.keys(proposal.parameters_mm).length > 0 && <>
+        <p>{copy.cadParameters}</p>
+        <pre tabIndex={0} aria-label={copy.cadParameters}><code>{JSON.stringify(proposal.parameters_mm, null, 2)}</code></pre>
+      </>}
+    </> : failed ? <div className="trace-code-error">
+      <span role="alert">{copy.cadCodeUnavailable}</span>
+      <button onClick={() => setFailed(false)}>{copy.retry}</button>
+    </div> : <p role="status">{copy.loadingCadCode}</p>)}
+  </details>;
+}
+
+function StepRow({ step, copy, locale, session, onEvidence }: {
+  step: Step; copy: Copy; locale: Locale; session: string; onEvidence: (target: EvidenceTarget) => void;
 }) {
   const outcome = step.outcome && copy[step.kind === "scenario" && step.outcome === "completed" ? "passed"
     : step.kind === "scenario" && step.outcome === "inconclusive" ? "inconclusive" : outcomeLabels[step.outcome]];
@@ -53,6 +89,7 @@ function StepRow({ step, copy, locale, onEvidence }: {
           <time className="trace-time" dateTime={`PT${step.duration / 1000}S`}>{duration(step.duration, locale)}</time>}
       </div>
       {step.detail?.map((message, index) => <p key={index}>{message}</p>)}
+      {step.cadProposal && <CadQueryCode key={step.cadProposal} session={session} artifactId={step.cadProposal} copy={copy} />}
       {!!step.memories?.length && <div className="trace-sources">
         {step.memories.map((memory, index) => <button key={memory}
           onClick={() => onEvidence({ kind: "memory", memory })}>{copy.openSource} {index + 1}</button>)}
@@ -61,8 +98,8 @@ function StepRow({ step, copy, locale, onEvidence }: {
   </li>;
 }
 
-export function ChatActivity({ activity, copy, locale, invoke, onEvidence }: {
-  activity: Activity; copy: Copy; locale: Locale;
+export function ChatActivity({ activity, copy, locale, session, invoke, onEvidence }: {
+  activity: Activity; copy: Copy; locale: Locale; session: string;
   invoke: (kind: string, payload: object) => void; onEvidence: (target: EvidenceTarget) => void;
 }) {
   const { id, actor, state, steps, progress } = activity;
@@ -127,7 +164,7 @@ export function ChatActivity({ activity, copy, locale, invoke, onEvidence }: {
     </div>}
     {expandable && open && <div className="trace-body">
       {!!history.length && <ol>{history.map((step) =>
-        <StepRow key={step.seq} step={step} copy={copy} locale={locale} onEvidence={onEvidence} />)}</ol>}
+        <StepRow key={step.seq} step={step} copy={copy} locale={locale} session={session} onEvidence={onEvidence} />)}</ol>}
       {activity.error && <p className="activity-error">{activity.error}</p>}
     </div>}
   </article>;

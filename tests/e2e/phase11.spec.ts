@@ -46,6 +46,12 @@ test("the conversation follows live tools, then exposes their history and review
   let releaseStream!: () => void;
   const streamReady = new Promise<void>((resolve) => { releaseStream = resolve; });
   let first = true;
+  const script = "import cadquery as cq\n# <source>\ndef build(p):\n    return cq.Workplane('XY').box(p['length'], 40, 16)\n";
+  let sourceRequests = 0;
+  await page.route("**/artifacts/cad-source", (route) => {
+    sourceRequests += 1;
+    return route.fulfill({ json: { script, parameters_mm: { length: 78 } } });
+  });
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const snapshot = await (await route.fetch()).json();
     const events = [
@@ -67,6 +73,7 @@ test("the conversation follows live tools, then exposes their history and review
       { type: "CUSTOM", name: "tool.status", value: { call_id: "private-call", name: "submit_result", status: "completed", duration_ms: 600 }, metadata: meta },
       { type: "TOOL_CALL_END", toolCallId: "private-call", metadata: meta },
       { type: "CUSTOM", name: "cad.attempt", value: { attempt: 1, status: "passed", diagnostic: { distance_mm: 0.02 } }, metadata: meta },
+      { type: "CUSTOM", name: "cad.reconstructed", value: { passed: true, cad_proposal: "cad-source", revision_id: "internal-revision" }, metadata: meta },
       { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "internal-revision", kind: "original_drawing", source_id: "part" } },
       { type: "RUN_FINISHED", metadata: meta, timestamp: started + 3250 },
     ];
@@ -96,6 +103,17 @@ test("the conversation follows live tools, then exposes their history and review
   await expect(activity.locator(".trace-step").filter({ hasText: "Check result" })).toContainText("Completed");
   await expect(chat.getByText("submit_result")).toHaveCount(0);
   await expect(chat.getByText("internal-revision")).toHaveCount(0);
+  const code = activity.locator("details.trace-code");
+  await expect(code.locator("summary")).toHaveText("CadQuery code");
+  await expect(code).toHaveJSProperty("open", false);
+  expect(sourceRequests).toBe(0);
+  await code.locator("summary").click();
+  const source = code.locator('pre[aria-label="CadQuery code"] code');
+  await expect(source).toBeVisible();
+  expect(await source.textContent()).toBe(script);
+  await expect(code.locator('pre[aria-label="Build parameters (mm)"]')).toContainText('"length": 78');
+  await code.locator("summary").click();
+  await expect(source).toBeHidden();
   const review = chat.locator(".review");
   await expect(review.getByText("Original drawing")).toBeVisible();
   await expect(review.getByRole("textbox")).toHaveCount(0);

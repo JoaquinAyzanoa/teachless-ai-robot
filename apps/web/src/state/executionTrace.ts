@@ -2,7 +2,7 @@ import type { BaseEvent } from "@ag-ui/core";
 import type { SessionEvent } from "../api/session";
 import { geometryReason, operationError, scenarioLabel, simulationReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { custom } from "./sessionReducer";
+import { custom, previouslyApprovedDrawings } from "./sessionReducer";
 
 export type Actor = "director" | "cad" | "rules" | "simulator" | "system";
 export type State = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "superseded";
@@ -10,17 +10,17 @@ export type Outcome = "running" | "completed" | "failed" | "inconclusive" | "int
 export type Step = {
   seq: number; kind: "handoff" | "stage" | "tool" | "check" | "evidence" | "scenario" | "output";
   label: string; actor?: Actor; engine?: string; outcome?: Outcome;
-  detail?: string[]; memories?: string[]; duration?: number; started?: number;
+  detail?: string[]; memories?: string[]; cadProposal?: string; duration?: number; started?: number;
 };
 
 export type Activity = {
   id?: string; seq: number; operation?: string; state: State; actor: Actor;
   started?: number; ended?: number; runStartSeq?: number; error?: string; steps: Step[];
-  progress?: { finished: number; passed?: number }; action?: string;
+  progress?: { finished: number; passed?: number }; action?: string; drawingRevision?: string;
 };
 
 const operationLabels: Partial<Record<string, keyof Copy>> = {
-  chat: "director", preview_step: "stepPreview", build_original: "originalDrawing",
+  chat: "director", preview_step: "stepPreview", build_original: "originalDrawing", build_step_original: "originalDrawing",
   edit_parameter: "variantDrawing", redraw_sheet: "drawing", discover_rules: "analyzeRules",
   compile_candidate: "candidate", validate_batch: "programCheck", correct_simulation: "proposedCorrection",
   simulate_reference: "originalSimulation", prepare_step_simulation: "originalSimulation",
@@ -53,6 +53,7 @@ function actorFor(operation?: string): Actor {
   switch (operation) {
     case "chat": return "director";
     case "build_original":
+    case "build_step_original":
     case "edit_parameter": return "cad";
     case "discover_rules": return "rules";
     case "simulate_reference":
@@ -142,7 +143,11 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
   const drawing = custom(event, "drawing.ready");
   if (drawing) return { seq, kind: "output", label: copy.reviewReady, actor: "cad" };
   const geometry = custom(event, "cad.reconstructed");
-  if (geometry?.passed) return { seq, kind: "output", label: copy.geometryVerified, actor: "cad" };
+  const cadProposal = typeof geometry?.cad_proposal === "string" ? geometry.cad_proposal : undefined;
+  if (geometry?.passed || cadProposal) {
+    return { seq, kind: "output", label: geometry.passed ? copy.geometryVerified : copy.reconstruction,
+      actor: "cad", cadProposal };
+  }
   const candidate = custom(event, "candidate.ready");
   if (candidate && Array.isArray(candidate.points)) return { seq, kind: "output", label: copy.candidate,
     detail: [`${copy.point} · ${candidate.points.length}`] };
@@ -171,6 +176,8 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
     }
     const state = activity;
     if (custom(event, "chat.message")) state.seq = seq;
+    const drawing = custom(event, "drawing.ready");
+    if (drawing) state.drawingRevision = drawing.revision_id;
     if (step) {
       state.steps.push(step);
       if (step.actor && (state.operation === "chat" || step.kind === "handoff")) state.actor = step.actor;
@@ -221,8 +228,10 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       finishTool(call, tool, event.timestamp);
     }
   }
+  const approvedDrawings = previouslyApprovedDrawings(events);
   for (const activity of jobs.values()) {
-    if (activity.operation === "build_step_original") continue;
+    if (activity.operation === "build_step_original" &&
+        (!activity.drawingRevision || !approvedDrawings.has(activity.drawingRevision))) continue;
     if (activity.state === "completed" && !activity.steps.length && !activity.progress) continue;
     entries.set(activity.seq, activity);
   }
