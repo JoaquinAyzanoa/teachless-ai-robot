@@ -1,0 +1,63 @@
+{
+  "additionalProperties": false,
+  "description": "Rigid transform mapping coordinates from child to parent.",
+  "properties": {
+    "child": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Child",
+      "type": "string"
+    },
+    "parent": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Parent",
+      "type": "string"
+    },
+    "xyz_mm": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Xyz Mm",
+      "type": "array"
+    },
+    "xyzw": {
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Xyzw",
+      "type": "array"
+    }
+  },
+  "required": [
+    "parent",
+    "child",
+    "xyz_mm",
+    "xyzw"
+  ],
+  "title": "Pose",
+  "type": "object"
+}

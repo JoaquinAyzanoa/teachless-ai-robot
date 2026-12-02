@@ -1,0 +1,18 @@
+{
+  "part_id":"housing","revision_id":"part-r1",
+  "features":[
+    {"feature_id":"hole-left","signature":{"kind":"hole","centre_mm":[25,20,0],"axis":[0,0,1],"radius_mm":4},"parameters_mm":{"diameter":8}},
+    {"feature_id":"hole-right","signature":{"kind":"hole","centre_mm":[75,20,0],"axis":[0,0,1],"radius_mm":4},"parameters_mm":{"diameter":8}},
+    {"feature_id":"body","signature":{"kind":"body","centre_mm":[50,20,8]},"parameters_mm":{"length":100}}
+  ],
+  "dimensions":[
+    {"dimension_id":"d1","view_id":"top","feature_id":"hole-left","parameter_id":"diameter","reference_ids":["left-axis"]},
+    {"dimension_id":"d2","view_id":"top","feature_id":"hole-right","parameter_id":"diameter"},
+    {"dimension_id":"d3","view_id":"top","feature_id":"body","parameter_id":"length","reference_ids":["left","mid"]}
+  ],
+  "datums":[
+    {"reference_id":"left-axis","revision_id":"part-r1","kind":"axis","source":"drawing"},
+    {"reference_id":"left","revision_id":"part-r1","kind":"min","source":"drawing"},
+    {"reference_id":"mid","revision_id":"part-r1","kind":"center","source":"drawing"}
+  ]
+}

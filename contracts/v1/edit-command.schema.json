@@ -1,0 +1,172 @@
+{
+  "$defs": {
+    "AddEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "amount_mm": {
+          "title": "Amount Mm",
+          "type": "number"
+        },
+        "dimension_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dimension Id"
+        },
+        "feature_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Feature Id",
+          "type": "string"
+        },
+        "operation": {
+          "const": "add",
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameter_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "reference_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Id"
+        },
+        "revision_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Revision Id",
+          "type": "string"
+        },
+        "view_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "View Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision_id",
+        "view_id",
+        "feature_id",
+        "parameter_id",
+        "operation",
+        "amount_mm"
+      ],
+      "title": "AddEdit",
+      "type": "object"
+    },
+    "SetEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "amount_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Amount Mm",
+          "type": "number"
+        },
+        "dimension_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dimension Id"
+        },
+        "feature_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Feature Id",
+          "type": "string"
+        },
+        "operation": {
+          "const": "set",
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameter_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "reference_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Id"
+        },
+        "revision_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Revision Id",
+          "type": "string"
+        },
+        "view_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "View Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision_id",
+        "view_id",
+        "feature_id",
+        "parameter_id",
+        "operation",
+        "amount_mm"
+      ],
+      "title": "SetEdit",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "add": "#/$defs/AddEdit",
+      "set": "#/$defs/SetEdit"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/AddEdit"
+    },
+    {
+      "$ref": "#/$defs/SetEdit"
+    }
+  ]
+}

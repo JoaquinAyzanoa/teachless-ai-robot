@@ -1,0 +1,278 @@
+{
+  "$defs": {
+    "Datum": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "min",
+            "max",
+            "center",
+            "axis"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reference_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Reference Id",
+          "type": "string"
+        },
+        "revision_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Revision Id",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "drawing",
+            "technician"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference_id",
+        "revision_id",
+        "kind",
+        "source"
+      ],
+      "title": "Datum",
+      "type": "object"
+    },
+    "Dimension": {
+      "additionalProperties": false,
+      "properties": {
+        "dimension_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Dimension Id",
+          "type": "string"
+        },
+        "feature_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Feature Id",
+          "type": "string"
+        },
+        "fixed_reference_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fixed Reference Id"
+        },
+        "parameter_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "reference_ids": {
+          "default": [],
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reference Ids",
+          "type": "array"
+        },
+        "view_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "View Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dimension_id",
+        "view_id",
+        "feature_id",
+        "parameter_id"
+      ],
+      "title": "Dimension",
+      "type": "object"
+    },
+    "Feature": {
+      "additionalProperties": false,
+      "properties": {
+        "feature_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Feature Id",
+          "type": "string"
+        },
+        "parameters_mm": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "title": "Parameters Mm",
+          "type": "object"
+        },
+        "signature": {
+          "$ref": "#/$defs/FeatureSignature"
+        }
+      },
+      "required": [
+        "feature_id",
+        "signature",
+        "parameters_mm"
+      ],
+      "title": "Feature",
+      "type": "object"
+    },
+    "FeatureSignature": {
+      "additionalProperties": false,
+      "properties": {
+        "adjacent_kinds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Adjacent Kinds",
+          "type": "array"
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Axis"
+        },
+        "centre_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Centre Mm",
+          "type": "array"
+        },
+        "kind": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Kind",
+          "type": "string"
+        },
+        "radius_mm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Radius Mm"
+        }
+      },
+      "required": [
+        "kind",
+        "centre_mm"
+      ],
+      "title": "FeatureSignature",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "datums": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Datum"
+      },
+      "title": "Datums",
+      "type": "array"
+    },
+    "dimensions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Dimension"
+      },
+      "title": "Dimensions",
+      "type": "array"
+    },
+    "features": {
+      "items": {
+        "$ref": "#/$defs/Feature"
+      },
+      "title": "Features",
+      "type": "array"
+    },
+    "parent_revision_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Revision Id"
+    },
+    "part_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Part Id",
+      "type": "string"
+    },
+    "revision_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Revision Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "part_id",
+    "revision_id",
+    "features"
+  ],
+  "title": "PartRevision",
+  "type": "object"
+}
