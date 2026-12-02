@@ -181,7 +181,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       copy={copy} session={session} batch={batch} progress={simulationProgress} />
       : attachment ? <div className="artifact">
       <div className="artifact-header">
-        <strong>{attachment.filename}</strong>
         <span>{variant && (variantOpen || drawingOpen) ? copy.variant : copy.original}</span>
         {step && model && !showAdvanced && <span>{copy.stepPreviewOnly}</span>}
         {step && !originalDrawing && drawingJob && ["CUSTOM", "RUN_STARTED"].includes(drawingJob.type) &&

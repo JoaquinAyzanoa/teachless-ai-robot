@@ -44,7 +44,7 @@ test("drop a STEP anywhere in the conversation while keeping the compose draft",
   await expect(chat.getByRole("status")).toHaveText("Drop a STEP or photo here");
   await target.dispatchEvent("drop", { dataTransfer: transfer });
   await expect(chat.getByRole("status")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Workspace" })).toContainText("dropped-housing.step");
+  await expect(page.getByRole("region", { name: "Conversation" })).toContainText("dropped-housing.step");
   await expect(draft).toHaveValue("Keep the original hole diameter");
   await expect(chat.getByLabel("Attach STEP or photo")).toHaveAttribute("type", "file");
 });

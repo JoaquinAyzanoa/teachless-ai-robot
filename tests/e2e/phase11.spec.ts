@@ -28,6 +28,8 @@ test("opens the original drawing automatically and keeps its dimensions independ
   const first = page.getByRole("button", { name: "Hole 1 8 mm" });
   const second = page.getByRole("button", { name: "Hole 2 8 mm" });
   await expect(first).toBeVisible();
+  await expect(page.getByRole("region", { name: "Workspace" })).not.toContainText("housing.step");
+  await expect(page.getByRole("region", { name: "Conversation" })).toContainText("housing.step");
   await page.getByRole("button", { name: "Return to source" }).click();
   await expect(first).toHaveCount(0);
   await page.getByRole("button", { name: "Show drawing" }).click();

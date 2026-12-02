@@ -356,7 +356,6 @@ def draw_title(svg, height, ratio):
     for x, label, value in fields:
         lettering(svg, label, x, y + 18, fill=DIMENSION, font_size=10, letter_spacing=1.2)
         lettering(svg, value, x, y + 39, fill=INK, font_size=15, font_weight=600)
-    lettering(svg, "GEOMETRY DRAWING", 43, 58, fill=INK, font_weight=700, font_size=20, letter_spacing=1.25)
     lettering(svg, "ORTHOGRAPHIC VIEWS", 1007, 57, fill=DIMENSION, text_anchor="end",
               font_size=11, letter_spacing=1.35)
 

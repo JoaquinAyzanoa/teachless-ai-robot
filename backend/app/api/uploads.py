@@ -77,15 +77,15 @@ def artifact(session_id: str, artifact_id: str, presentation: bool = False):
     media_type = MIMES.get(row["kind"], "application/octet-stream")
     headers = {"X-Artifact-Revision": row["revision"], "X-Content-Type-Options": "nosniff"}
     if presentation and row["kind"] == "drawing":
-        # Earlier sheets printed the database revision in the title block.
-        # Keep the stored evidence intact and remove the field from its display copy.
+        # Hide older sheet headings and revision fields from the presentation copy.
         root = ET.parse(path).getroot()
         text_nodes = root.findall("{*}text")
         revision = next((node for node in text_nodes if node.text == "REVISION"), None)
-        if revision is not None:
-            for node in text_nodes:
-                if node.get("x") == revision.get("x"):
-                    root.remove(node)
+        hidden = [node for node in text_nodes if node.text == "GEOMETRY DRAWING"
+                  or (revision is not None and node.get("x") == revision.get("x"))]
+        if hidden:
+            for node in hidden:
+                root.remove(node)
             return Response(ET.tostring(root, encoding="utf-8"), media_type=media_type, headers=headers)
     return FileResponse(path, media_type=media_type, headers=headers)
 

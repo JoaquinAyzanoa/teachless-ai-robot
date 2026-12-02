@@ -4,7 +4,7 @@ test("switch arm and sequence in the workspace while keeping the attachment and 
   await page.goto("/");
   await expect(page.getByText("What would you like to do today?")).toBeVisible();
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
-  await expect(page.getByRole("region", { name: "Workspace" })).toContainText("housing.step");
+  await expect(page.getByRole("region", { name: "Conversation" })).toContainText("housing.step");
   const sessionId = await page.evaluate(() => sessionStorage.getItem("teachless-session"));
   const reply = await page.request.post(`/api/v1/sessions/${sessionId}/commands`, {
     data: { command_id: "e2e-probe", kind: "status_probe", payload: { seconds: 15 }, revision_id: null },
@@ -24,14 +24,14 @@ test("switch arm and sequence in the workspace while keeping the attachment and 
   await expect(sequence.locator("option[value='transfer-a']")).toHaveCount(0);
   await sequence.selectOption("load-b");
   await expect(sequence).toBeEnabled();
-  await expect(page.getByRole("region", { name: "Workspace" })).toContainText("housing.step");
+  await expect(page.getByRole("region", { name: "Conversation" })).toContainText("housing.step");
   await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/commands") && response.status() === 202),
     page.getByLabel("Language").selectOption("de"),
   ]);
   await expect(page.getByText("Was möchten Sie heute tun?")).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("region", { name: "Arbeitsbereich" })).toContainText("housing.step");
+  await expect(page.getByRole("region", { name: "Unterhaltung" })).toContainText("housing.step");
   await expect(page.getByText("Abgebrochen", { exact: true })).toBeVisible();
   await expect(header.getByRole("combobox", { name: "Roboterarm" })).toHaveValue("arm-b");
   await expect(header.getByRole("combobox", { name: "Sequenz" })).toHaveValue("load-b");

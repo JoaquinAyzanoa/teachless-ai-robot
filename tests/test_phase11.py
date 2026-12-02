@@ -44,8 +44,9 @@ def test_section_dimensions_reference_the_actual_two_holes(tmp_path, cad_ready):
     assert all(f"inspect-{d['dimension_id']}" in ids for d in diameters)
     assert var["revision_id"] == svg.revision
     assert var["sheet_version"] == 1
-    assert "REVISION" not in {node.text for node in root.iter()}
-    assert {node.text for node in root.iter() if node.tag.endswith("text")} >= {
+    text_labels = {node.text for node in root.iter() if node.tag.endswith("text")}
+    assert not {"REVISION", "GEOMETRY DRAWING"} & text_labels
+    assert text_labels >= {
         "100", "40", "16", "⌀8", "76", "24", "10 DEEP", "Third angle",
     }
     assert nodes["view-front"].find("./{*}polyline[@stroke-dasharray]") is not None
@@ -64,6 +65,7 @@ def test_redrawing_a_saved_sheet_keeps_the_approved_revision(monkeypatch, tmp_pa
     old = tmp_path / "drawing.svg"
     old_svg = ('<svg xmlns="http://www.w3.org/2000/svg"><text x="955">REVISION</text>'
                '<text x="955">aabbccdd</text><text x="843">mm</text>'
+               '<text x="43">GEOMETRY DRAWING</text><text x="1007">ORTHOGRAPHIC VIEWS</text>'
                '<view id="inspect-dim-length" viewBox="0 0 230 160"/></svg>')
     old.write_text(old_svg)
     solid = tmp_path / "model.step"
@@ -79,6 +81,8 @@ def test_redrawing_a_saved_sheet_keeps_the_approved_revision(monkeypatch, tmp_pa
     presentation = client.get(f"{source}?presentation=true")
     assert presentation.status_code == 200 and presentation.headers["content-type"] == "image/svg+xml"
     assert "REVISION" not in presentation.text and "aabbccdd" not in presentation.text
+    assert "GEOMETRY DRAWING" not in presentation.text
+    assert "ORTHOGRAPHIC VIEWS" in presentation.text
     assert "inspect-dim-length" in presentation.text and ">mm</" in presentation.text
     url = f"/api/v1/sessions/{session}/drawings/{drawing.id}/refresh"
     response = client.post(url)
