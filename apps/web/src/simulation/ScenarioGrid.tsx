@@ -2,7 +2,8 @@ import { lazy, Suspense, useState } from "react";
 import { command, type SessionEvent } from "../api/session";
 import { scenarioLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { diagnosticSummary, proposalDescription, type Correction, type Result, type SimulationProgress, type ValidationRun } from "./validation";
+import { diagnosticSummary, proposalDescription, proposalSource, type Correction, type Result,
+  type SimulationProgress, type ValidationRun } from "./validation";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 
@@ -96,6 +97,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
     {batch?.proposal && canCorrect && decision?.decision !== "reject" && <section className="card rule-review">
       <strong>{copy.proposedCorrection}</strong>
       <p>{proposalDescription(batch.proposal, copy)}</p>
+      {proposalSource(batch.proposal, copy) && <small>{proposalSource(batch.proposal, copy)}</small>}
       <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
       <div className="actions">
         <button className="primary" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>

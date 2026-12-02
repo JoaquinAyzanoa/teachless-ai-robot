@@ -5,10 +5,12 @@ import mujoco
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.agents.reglas import recovery
 from backend.app.api.catalog import service_jobs
 from backend.app.api.main import app
 from backend.app.infra.settings import ROOT
 from backend.app.storage.artifacts import ArtifactStore
+from backend.app.storage.project_evidence import evidence_payload
 from backend.app.tools.cell import robot_policy, scenarios
 from backend.app.tools.robotics.clearance import Clearance, signed_distance_mm
 from backend.app.tools.robotics.frames import fit_support, transform_points
@@ -120,6 +122,33 @@ def test_short_variant_clears_the_receiving_tray_but_cannot_span_the_legacy_post
     assert first[1].as_quat() == pytest.approx(second[1].as_quat())
 
 
+def test_rules_agent_requires_a_cell_procedure_and_a_matching_failure(monkeypatch):
+    row = {"scenario_id": "A-base-p4", "status": "failed", "diagnostic": {
+        "step": "close", "reason": "part did not center",
+    }}
+    report = {"cell_version": "cell-v3", "results": [row]}
+    assert recovery.suggest_grip_correction({**report, "results": [{**row, "status": "passed"}]}) is None
+    assert recovery.suggest_grip_correction({**report, "grip_profile": "gradual"}) is None
+    assert recovery.suggest_grip_correction({**report, "cell_version": "cell-v2"}) is None
+    row["diagnostic"] = {"step": "close", "reason": "collision", "geometries": ["arm", "tray"]}
+    assert recovery.suggest_grip_correction(report) is None
+    row["diagnostic"] = {"step": "close", "reason": "collision", "geometries": ["tray", "piece_body"]}
+    proposal = recovery.suggest_grip_correction(report)
+    assert recovery.saved_batch_proposal({**report, "proposal": None}) == proposal
+    assert proposal["procedure"]["source"]["kind"] == "demo_validation"
+    assert proposal["procedure"]["matched_scenarios"] == [row["scenario_id"]]
+    nodes, edges = evidence_payload(None, "proposal", {"kind": "grip_proposal", "session_id": "session",
+                                     "batch_id": "failed-batch", "artifact_id": "batch", "proposal": proposal})
+    by_label = {label: (key, props) for key, label, props in nodes}
+    batch_key = by_label["SimulationBatch"][0]
+    procedure_key = by_label["RecoveryProcedure"][0]
+    source_key, source = by_label["ProcedureSource"]
+    assert source["source_kind"] == "demo_validation" and source["reference"].startswith("tests/")
+    assert edges == [(batch_key, "SUGGESTS", procedure_key), (procedure_key, "SUPPORTED_BY", source_key)]
+    monkeypatch.setattr(recovery, "grip_recovery", lambda _: None)
+    assert recovery.suggest_grip_correction(report) is None
+
+
 def test_saved_failed_closure_offers_an_adjustment_and_rechecks_all_eight(tmp_path, monkeypatch):
     if not (ROOT / "data/menagerie/revision").exists():
         pytest.skip("Run scripts/setup-models")
@@ -129,33 +158,37 @@ def test_saved_failed_closure_offers_an_adjustment_and_rechecks_all_eight(tmp_pa
     session = jobs.create_session(revision="v1")
     program, _, _ = candidate("set", "v1", reference_rules(),
                               {"part.length": 100, "part.width": 60, "part.height": 16})
-    model = model_for(program.part_size_mm)
-    results = [run_scenario(program, model, case)[1] for case in scenarios()]
-    assert all(row["status"] == "failed" and row["diagnostic"]["step"] == "close" for row in results)
-
     path = tmp_path / "program.json"
-    path.write_text(program.model_dump_json(exclude={"grip_profile"}))
+    path.write_text(program.model_dump_json(exclude={"grip_profile", "grip_settings"}))
     artifact = store.seal(path, program.revision, "program_candidate")
-    report = {"program_id": artifact.id, "program_revision": program.revision,
-              "geometry_revision": "v1", "batch_id": "saved-batch", "cell_version": program.cell_version,
-              "results": results, "proposal": None}
-    path = tmp_path / "report.json"
-    path.write_text(json.dumps(report))
-    batch = store.seal(path, program.revision, "simulation_batch")
     with jobs.db.transaction() as conn:
         jobs.insert_artifact(conn, session, artifact)
-        jobs.insert_artifact(conn, session, batch)
         jobs.event(conn, session, {"type": "CUSTOM", "name": "candidate.ready", "value": {
             "artifact_id": artifact.id, "revision_id": program.revision, "geometry_revision": "v1", "points": [],
         }})
-        jobs.event(conn, session, {"type": "CUSTOM", "name": "simulation.completed",
-                                   "value": {**report, "artifact_id": batch.id}})
+    jobs.submit(session, "baseline", "validate_batch", {"artifact_id": artifact.id}, "v1")
+    baseline = jobs.claim()
+    original = asyncio.run(validate_batch(jobs, store, baseline))
+    report = original.events[0]["value"]
+    assert len(report["results"]) == 8
+    assert all(row["status"] == "failed" and row["diagnostic"]["step"] == "close" for row in report["results"])
+    assert publish(jobs, baseline, original) == "completed"
+    assert jobs.claim() is None
+    with jobs.db.connect() as conn:
+        evidence, = conn.execute("SELECT payload_json FROM evidence_outbox WHERE projection_key LIKE 'grip-proposal:%'").fetchone()
+    assert json.loads(evidence)["proposal"] == report["proposal"]
     client = TestClient(app)
     url = f"/api/v1/sessions/{session}"
-    proposal = client.get(url).json()["events"][-1]["event"]["value"]["proposal"]
+    events = [entry["event"] for entry in client.get(url).json()["events"]]
+    consultation, = [e["value"] for e in events if e.get("name") == "rules.recovery_checked"]
+    assert consultation == {"matched": True, "source_kind": "demo_validation"}
+    saved, = [e["value"] for e in events if e.get("name") == "simulation.completed"]
+    proposal = saved["proposal"]
     assert proposal["grip_profile"] == "gradual"
+    assert proposal["procedure"]["source"]["kind"] == "demo_validation"
+    assert len(proposal["procedure"]["matched_scenarios"]) == 8
     response = client.post(f"{url}/commands", json={"kind": "correct_simulation", "command_id": "adjust",
-                           "revision_id": "v1", "payload": {"artifact_id": batch.id, "decision": "accept"}})
+                           "revision_id": "v1", "payload": {"artifact_id": saved["artifact_id"], "decision": "accept"}})
     assert response.status_code == 202
     correction = jobs.claim()
     assert publish(jobs, correction, apply_correction(jobs, store, correction)) == "completed"
@@ -163,6 +196,7 @@ def test_saved_failed_closure_offers_an_adjustment_and_rechecks_all_eight(tmp_pa
     assert validation.operation == "validate_batch"
     revised = load_program(jobs, store, session, validation.payload["artifact_id"])
     assert revised.grip_profile == "gradual"
+    assert revised.grip_settings.model_dump() == proposal["procedure"]["settings"]
     assert revised.transfer_height_mm == program.transfer_height_mm
     assert revised.actions == program.actions
     publication = asyncio.run(validate_batch(jobs, store, validation))

@@ -36,6 +36,10 @@ export type WidthMm = number;
 export type Pairs = GraspPair[];
 export type SupportFaces = string[];
 export type GripProfile = "standard" | "gradual";
+export type ContactHoldS = number;
+export type GripDepthMm = number;
+export type StrokePerSecond = number;
+export type TimeoutS = number;
 export type GripperControl = ("bilateral-contact" | "self-centering-contact") | null;
 export type Id3 = string;
 export type LengthUnit = "mm";
@@ -74,6 +78,7 @@ export interface ProgramV1 {
   geometry_revision: GeometryRevision;
   grasp_supports?: GraspSupports;
   grip_profile?: GripProfile;
+  grip_settings?: GripSettings | null;
   gripper_control?: GripperControl;
   id: Id3;
   length_unit?: LengthUnit;
@@ -114,6 +119,12 @@ export interface GraspPair {
   contact_points_mm: ContactPointsMm;
   faces: Faces;
   width_mm: WidthMm;
+}
+export interface GripSettings {
+  contact_hold_s: ContactHoldS;
+  grip_depth_mm: GripDepthMm;
+  stroke_per_second: StrokePerSecond;
+  timeout_s: TimeoutS;
 }
 export interface ProgramPoint {
   frame_id: FrameId;

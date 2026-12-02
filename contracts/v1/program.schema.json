@@ -100,6 +100,40 @@
       "title": "Grip",
       "type": "object"
     },
+    "GripSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "contact_hold_s": {
+          "exclusiveMinimum": 0,
+          "title": "Contact Hold S",
+          "type": "number"
+        },
+        "grip_depth_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Grip Depth Mm",
+          "type": "number"
+        },
+        "stroke_per_second": {
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Stroke Per Second",
+          "type": "number"
+        },
+        "timeout_s": {
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "number"
+        }
+      },
+      "required": [
+        "grip_depth_mm",
+        "stroke_per_second",
+        "contact_hold_s",
+        "timeout_s"
+      ],
+      "title": "GripSettings",
+      "type": "object"
+    },
     "JointMove": {
       "additionalProperties": false,
       "properties": {
@@ -368,6 +402,17 @@
       ],
       "title": "Grip Profile",
       "type": "string"
+    },
+    "grip_settings": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GripSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "gripper_control": {
       "anyOf": [

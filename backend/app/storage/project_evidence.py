@@ -5,6 +5,23 @@ from neo4j.exceptions import Neo4jError, ServiceUnavailable
 from backend.app.storage.jobs import encode
 
 
+def grip_procedure_evidence(batch_key, proposal):
+    procedure = proposal["procedure"]
+    source = procedure["source"]
+    procedure_key = f"procedure:{procedure['cell_version']}:{procedure['id']}:{procedure['revision']}"
+    source_key = f"{procedure_key}:source"
+    return [
+        (procedure_key, "RecoveryProcedure", {
+            "label": "Gradual grip", "revision": procedure["revision"], "cell_version": procedure["cell_version"],
+            "reason": proposal["reason"], "value_mm": proposal["grip_depth_mm"], **procedure["settings"],
+        }),
+        (source_key, "ProcedureSource", {
+            "label": source["kind"], "source_kind": source["kind"], "reference": source["reference"],
+            "reason": source["detail"],
+        }),
+    ], [(batch_key, "SUGGESTS", procedure_key), (procedure_key, "SUPPORTED_BY", source_key)]
+
+
 def calculation(key, data):
     point = data["point"]
     revision = data["candidate_revision"]
@@ -62,6 +79,10 @@ def calculation(key, data):
         ])
         edges.extend([(key, "SUPPORTED_BY", correction_key),
                       (correction_key, "SUPPORTED_BY", batch_key)])
+        if grip and correction.get("procedure"):
+            procedure_nodes, procedure_edges = grip_procedure_evidence(batch_key, correction)
+            nodes.extend(procedure_nodes)
+            edges.extend(procedure_edges)
     if not (entry := explanation.get("entry")):
         return nodes, edges
     rule = entry["rule"]
@@ -122,6 +143,12 @@ def evidence_payload(db, key, payload):
     kind = payload["kind"]
     if kind == "calculation":
         return calculation(key, payload)
+    if kind == "grip_proposal":
+        batch_id = payload["batch_id"]
+        batch_key = f"batch:{payload['session_id']}:{batch_id}"
+        nodes, edges = grip_procedure_evidence(batch_key, payload["proposal"])
+        nodes.append((batch_key, "SimulationBatch", {"label": batch_id, "artifact_id": payload["artifact_id"]}))
+        return nodes, edges
     if kind == "source_event":
         with db.connect() as conn:
             event = conn.execute("SELECT payload_json FROM events WHERE session_id=? AND seq=?",

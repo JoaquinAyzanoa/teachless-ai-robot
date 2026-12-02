@@ -4,6 +4,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from backend.app.domain.simulation import GripSettings
 from backend.app.tools.robotics.gripper import aperture_mm, set_aperture
 
 CONTACT_FORCE_N = 1.0
@@ -39,7 +40,8 @@ def contact_model(model, data, piece_xyz, piece_rot):
     return spec.compile(), pads
 
 
-def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, policy, update, sample, abort, *, gradual=False):
+def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, policy, update, sample, abort,
+                         *, settings: GripSettings | None = None):
     physics, pads = contact_model(model, data, piece_xyz, piece_rot)
     state = mujoco.MjData(physics)
     part = physics.geom("part").id
@@ -54,9 +56,9 @@ def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, polic
     last_sample = 0
     dt = physics.opt.timestep
     # Give the part time to settle under bilateral contact before lifting it.
-    hold_ticks = round((.4 if gradual else CONTACT_HOLD_S) / dt)
-    close_timeout = 8.0 if gradual else CLOSE_TIMEOUT_S
-    increment = .001 if gradual else .0015
+    hold_ticks = round((settings.contact_hold_s if settings else CONTACT_HOLD_S) / dt)
+    close_timeout = settings.timeout_s if settings else CLOSE_TIMEOUT_S
+    increment = settings.stroke_per_second * dt if settings else .0015
     for tick in range(1, round(close_timeout / dt) + 1):
         if abort and abort():
             raise ValueError("Simulation cancelled")

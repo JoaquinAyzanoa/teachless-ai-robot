@@ -107,7 +107,8 @@ test("a failed pickup offers a grip correction in the conversation and workspace
         batch_id: "failed-grip", artifact_id: "batch-json", program_revision: "c1", geometry_revision: "v1",
         scenario_ids: ["A-base-m8"], results: [{ scenario_id: "A-base-m8", status: "failed", trajectory: "a",
           diagnostic: { reason: "part did not center", step: "close", time: 5 } }],
-        proposal: { grip_profile: "gradual", grip_depth_mm: 4, reason: "Increase pad engagement" },
+        proposal: { grip_profile: "gradual", grip_depth_mm: 4, reason: "Increase pad engagement",
+          procedure: { source: { kind: "demo_validation" } } },
       }}},
     ] } });
   });
@@ -119,10 +120,12 @@ test("a failed pickup offers a grip correction in the conversation and workspace
   await page.goto("/");
   const chat = page.getByRole("region", { name: "Conversation" });
   await expect(chat.getByText(/Proposed correction · Lower the jaws by 4 mm/)).toBeVisible();
+  await expect(chat.getByText(/Source · Demo validation/)).toBeVisible();
   await chat.getByRole("button", { name: "View scenarios" }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText(/Close gripper · The jaws closed without centering/)).toBeVisible();
   await expect(grid.getByText(/Lower the jaws by 4 mm/)).toBeVisible();
+  await expect(grid.getByText("Source · Demo validation", { exact: true })).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
     payload: { artifact_id: "batch-json", decision: "accept" } });

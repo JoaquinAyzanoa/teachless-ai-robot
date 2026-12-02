@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 from backend.app.domain.program import Action
-from backend.app.tools.cell import frames, profile, reference_program, robot_policy
+from backend.app.tools.cell import frames, gradual_grip_settings, profile, reference_program, robot_policy
 from backend.app.tools.robotics.capability import footprint_check, tray_bounds
 from backend.app.tools.robotics.centering import center_until_contact
 from backend.app.tools.robotics.clearance import Clearance
@@ -241,8 +241,11 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                     aperture = policy.gripper_aperture_mm[1]
                 if move.kind == "close_gripper" and fixed_pickup:
                     initial_tilt = degrees(piece_rot.magnitude())
+                    settings = program.grip_settings
+                    if settings is None and program.grip_profile == "gradual":
+                        settings = gradual_grip_settings(program.cell_version)
                     center_until_contact(model, data, qpos, finger_joints, piece_xyz, piece_rot,
-                                         policy, update, record_closing, abort, gradual=program.grip_profile == "gradual")
+                                         policy, update, record_closing, abort, settings=settings)
                     result.pad_gaps_mm = contact_sensor.grasp_gaps_mm(data)
                     if max(result.pad_gaps_mm) > policy.max_support_gap_mm:
                         raise ValueError("grasp contact missing")

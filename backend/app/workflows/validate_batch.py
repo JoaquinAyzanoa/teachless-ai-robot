@@ -6,9 +6,9 @@ from uuid import uuid4
 
 from pydantic import Field
 
+from backend.app.agents.reglas.recovery import saved_batch_proposal, suggest_grip_correction
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
-from backend.app.domain.simulation import suggest_grip_correction
 from backend.app.tools.cell import CURRENT_CELL_VERSION, scenarios
 from backend.app.tools.geometry import approved_variant_mesh
 from backend.app.tools.robotics.capability import capability_evidence
@@ -89,12 +89,24 @@ async def validate_batch(jobs, store, job):
         "profile_id": program.profile_id, "scenario_ids": scenario_ids,
         "results": rows, "proposal": correction,
     }
-    if program.scenario_input == "fixed-pickup":
-        report["proposal"] = suggest_grip_correction(report) or correction
+    grip_correction = None
+    if program.scenario_input == "fixed-pickup" and any(r["status"] == "failed" for r in rows):
+        grip_correction = suggest_grip_correction(report)
+        report["proposal"] = grip_correction or correction
+        jobs.progress(job, {"type": "CUSTOM", "name": "rules.recovery_checked", "value": {
+            "matched": grip_correction is not None,
+            "source_kind": grip_correction["procedure"]["source"]["kind"] if grip_correction else None,
+        }})
     path = directory / "simulation-batch.json"
     path.write_text(json.dumps(report, allow_nan=False))
     artifact = store.seal(path, program.revision, "simulation_batch")
-    return Publication((*files, artifact), events=(
+    evidence = ()
+    if grip_correction:
+        evidence = ((f"grip-proposal:{job.session_id}:{batch_id}", {
+            "kind": "grip_proposal", "session_id": job.session_id, "batch_id": batch_id,
+            "artifact_id": artifact.id, "proposal": grip_correction,
+        }),)
+    return Publication((*files, artifact), evidence=evidence, events=(
         {"type": "CUSTOM", "name": "simulation.completed", "value": {**report, "artifact_id": artifact.id}},
     ))
 
@@ -106,9 +118,7 @@ def apply_correction(jobs, store, job):
         raise ValueError("Expected a simulation batch")
     old = json.loads(store.path(artifact["path"]).read_bytes())
     program = load_program(jobs, store, job.session_id, old["program_id"])
-    proposal = old.get("proposal")
-    if not proposal and "grip_profile" not in old and program.scenario_input == "fixed-pickup":
-        proposal = suggest_grip_correction(old)
+    proposal = saved_batch_proposal(old) if program.scenario_input == "fixed-pickup" else old.get("proposal")
     revalidate = action.decision == "revalidate"
     if program.geometry_revision != job.source_revision or (not revalidate and not proposal):
         raise ValueError("There is no correction for this geometry and batch")
@@ -145,7 +155,9 @@ def apply_correction(jobs, store, job):
         changes = {"cell_version": CURRENT_CELL_VERSION, "scenario_input": "fixed-pickup",
                    "gripper_control": "self-centering-contact"}
     elif proposal.get("grip_profile"):
-        changes = {"grip_profile": proposal["grip_profile"]}
+        if proposal != suggest_grip_correction(old):
+            raise ValueError("The grip procedure has changed. Revalidate before applying it.")
+        changes = {"grip_profile": proposal["grip_profile"], "grip_settings": proposal["procedure"]["settings"]}
     else:
         changes = {"transfer_height_mm": proposal["transfer_height_mm"]}
     revised = ProgramV1.model_validate({**program.model_dump(), **changes, "revision": f"candidate-{uuid4().hex}"})

@@ -3,8 +3,7 @@ from itertools import product
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from backend.app.domain.program import GRADUAL_GRIP_DEPTH_MM
-from backend.app.tools.cell import frames, robot_policy
+from backend.app.tools.cell import frames, gradual_grip_settings, robot_policy
 from backend.app.tools.robotics.gripper import pad_contact_height
 from backend.app.tools.robotics.reach import home_configuration, tcp_pose
 
@@ -71,7 +70,8 @@ def fixed_pickup_targets(program, model, cell_frames, policy):
     pickup[0] += points["grasp"][0] - length / 2
     pickup[2] += height + pad_contact_height(model, width) - 2
     if program.grip_profile == "gradual":
-        pickup[2] -= GRADUAL_GRIP_DEPTH_MM
+        settings = program.grip_settings or gradual_grip_settings(program.cell_version)
+        pickup[2] -= settings.grip_depth_mm
     headroom = max(points["tray_approach"][2], pickup[2] - a[2] + policy.transfer_overhead_mm)
     approach = np.array([*pickup[:2], a[2] + headroom])
     seat = np.asarray(cell_frames["seat"].xyz_mm).copy()

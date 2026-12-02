@@ -18,9 +18,11 @@ export type Result = {
   centering?: { initial_angle_deg: number; residual_angle_deg: number; lateral_offset_mm: number };
 };
 
+type ProcedureSource = { kind: "demo_validation" | "plant_procedure" };
+
 type Proposal = { reason: string } & (
   { transfer_height_mm: number; grip_profile?: never } |
-  { grip_profile: "gradual"; grip_depth_mm: number; transfer_height_mm?: never }
+  { grip_profile: "gradual"; grip_depth_mm: number; transfer_height_mm?: never; procedure?: { source: ProcedureSource } }
 );
 
 export type Batch = {
@@ -74,6 +76,11 @@ export function proposalDescription(proposal: Proposal, copy: Copy) {
   return proposal.grip_profile === "gradual"
     ? copy.adjustGrip.replace("{depth}", String(proposal.grip_depth_mm))
     : `${copy.raiseTransfer} · ${proposal.transfer_height_mm} mm`;
+}
+
+export function proposalSource(proposal: Proposal, copy: Copy) {
+  if (proposal.grip_profile !== "gradual" || !proposal.procedure) return undefined;
+  return proposal.procedure.source.kind === "plant_procedure" ? copy.plantProcedure : copy.demoValidation;
 }
 
 export function diagnosticSummary(diagnostic: Diagnostic, copy: Copy, locale: string) {

@@ -146,6 +146,12 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
   if (rules) return { seq, kind: "stage", label: copy.analyzeRules, actor: "rules",
     detail: [`${copy.historyExamples} · ${rules.program_count}`] };
 
+  const recovery = custom(event, "rules.recovery_checked");
+  if (recovery) return { seq, kind: "check", label: copy.checkRecovery, actor: "rules", engine: copy.rulesAgent,
+    outcome: recovery.matched ? "completed" : "inconclusive",
+    detail: [recovery.source_kind === "plant_procedure" ? copy.plantProcedure
+      : recovery.matched ? copy.demoValidation : copy.noMatchingGripProcedure] };
+
   const scenario = custom(event, "simulation.progress") ?? custom(event, "release.replaying");
   if (scenario?.scenario_id) return { seq, kind: "scenario", label: scenarioLabel(scenario.scenario_id, copy), actor: "simulator",
     outcome: scenario.status === "failed" ? "failed" : scenario.status === "inconclusive" ? "inconclusive" : "completed",

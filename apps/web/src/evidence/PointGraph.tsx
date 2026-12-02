@@ -10,6 +10,7 @@ type EvidenceNode = {
   id: string; label: string; type: string; frame?: string;
   artifact_id?: string; dimension_id?: string; view?: string; xyz_mm?: number[]; previous_mm?: number;
   value_mm?: number; expected_mm?: number; formula?: string; reason?: string; context?: string;
+  source_kind?: "demo_validation" | "plant_procedure";
 } & Partial<CapabilityCheck>;
 type Evidence = {
   status: "pending" | "ready"; root_id: string; nodes: EvidenceNode[];
@@ -21,9 +22,11 @@ const nodeKinds: Record<string, keyof Copy> = {
   Decision: "decision", Dimension: "measuredDimension", Parameter: "parameter", Feature: "feature",
   PartRevision: "partGeometry", Measurement: "measuredDimension", HistoricalProgram: "historicalExample",
   SourceEvent: "sourceEvent", AgentMemory: "memory", Assignment: "activity",
+  RecoveryProcedure: "gradualGrip",
 };
 
 function nodeLabel(node: EvidenceNode, copy: Copy) {
+  if (node.type === "ProcedureSource") return node.source_kind === "plant_procedure" ? copy.plantProcedure : copy.demoValidation;
   if (node.type === "CapabilityCheck") {
     const check = node as CapabilityCheck;
     return `${capabilityLabel(check, copy)} · ${scenarioLabel(check.scenario_id, copy)}`;

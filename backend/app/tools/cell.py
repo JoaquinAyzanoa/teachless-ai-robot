@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import PositiveFloat, TypeAdapter, model_validator
 
 from backend.app.domain.geometry import Contract, Identifier, Pose
+from backend.app.domain.simulation import GripRecoveryProcedure
 from backend.app.infra.settings import ROOT
 
 FIXTURE_DIR = ROOT / "fixtures/cell/v1"
@@ -30,6 +31,23 @@ def cell_scene_path(cell_version: str) -> Path:
 def scenario_path(cell_version: str) -> Path:
     layout = cell_layout(cell_version)
     return (layout if cell_version == "cell-v3" else FIXTURE_DIR) / "scenarios.json"
+
+
+def grip_recovery(cell_version: str) -> GripRecoveryProcedure | None:
+    path = cell_layout(cell_version) / "grip-recovery.json"
+    if not path.is_file():
+        return None
+    procedure = GripRecoveryProcedure.model_validate_json(path.read_bytes())
+    if procedure.cell_version != cell_version:
+        raise ValueError("Grip procedure belongs to a different cell")
+    return procedure
+
+
+def gradual_grip_settings(cell_version: str):
+    procedure = grip_recovery(cell_version)
+    if procedure is None:
+        raise ValueError("This cell has no gradual grip procedure")
+    return procedure.settings
 
 
 class ProgramChoice(Contract):

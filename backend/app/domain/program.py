@@ -5,8 +5,7 @@ from pydantic import Field, PositiveFloat, model_validator
 from backend.app.domain.geometry import Contract, Identifier, Quaternion, Vector
 from backend.app.domain.grasp import SupportProposal
 from backend.app.domain.rules import Rule
-
-GRADUAL_GRIP_DEPTH_MM = 4
+from backend.app.domain.simulation import GripSettings
 
 
 class ProgramPoint(Contract):
@@ -57,6 +56,7 @@ class ProgramV1(Contract):
     grasp_supports: tuple[SupportProposal, ...] | None = None
     gripper_control: Literal["bilateral-contact", "self-centering-contact"] | None = None
     grip_profile: Literal["standard", "gradual"] = "standard"
+    grip_settings: GripSettings | None = None
     points: tuple[ProgramPoint, ...]
     actions: tuple[Action, ...]
 
@@ -74,6 +74,8 @@ class ProgramV1(Contract):
             raise ValueError("Fixed pickup requires the self-centering contact controller")
         if self.grip_profile == "gradual" and self.scenario_input != "fixed-pickup":
             raise ValueError("The gradual grip profile requires fixed pickup")
+        if self.grip_settings is not None and self.grip_profile != "gradual":
+            raise ValueError("Explicit grip settings require the gradual profile")
         return self
 
 
