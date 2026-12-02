@@ -32,12 +32,12 @@ def reference_rules():
     ]
 
 
-def simulate_reference(size, revision, scenario):
+def simulate_reference(size, revision, scenario, mesh=None):
     part = dict(zip(("part.length", "part.width", "part.height"), size, strict=True))
     program, _, _ = candidate("original-program-r1", revision, reference_rules(), part)
     model = model_for(size)
     result = interpret(program, model, scenario)
-    return serialize_playback(model, result)
+    return serialize_playback(model, result, mesh)
 
 
 async def original_playback(jobs, store, job):
@@ -75,7 +75,7 @@ async def original_playback(jobs, store, job):
     from backend.app.tools.robotics.frames import fit_support
 
     scenario = fit_support(scenario, size)
-    trajectory = await asyncio.to_thread(simulate_reference, size, mesh["revision"], scenario)
+    trajectory = await asyncio.to_thread(simulate_reference, size, mesh["revision"], scenario, geometry)
     output = store.attempt_dir(job.id, job.attempt) / "original-trajectory.json"
     output.write_text(json.dumps(trajectory, allow_nan=False, separators=(",", ":")))
     file = store.seal(output, mesh["revision"], "trajectory")

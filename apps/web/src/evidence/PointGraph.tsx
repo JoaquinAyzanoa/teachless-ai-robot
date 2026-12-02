@@ -5,7 +5,7 @@ import type { Copy } from "../i18n/text";
 
 type EvidenceNode = {
   id: string; label: string; type: string; revision?: string; frame?: string;
-  artifact_id?: string; xyz_mm?: number[]; previous_mm?: number;
+  artifact_id?: string; dimension_id?: string; view?: string; xyz_mm?: number[]; previous_mm?: number;
   value_mm?: number; expected_mm?: number; formula?: string; reason?: string; context?: string;
 };
 type Evidence = {
@@ -61,7 +61,7 @@ export function PointGraph({ target, session, copy }: {
       layout: { name: "breadthfirst", directed: true, roots: [data.root_id], padding: 45 },
       maxZoom: 2.5,
     });
-    instance.center(instance.getElementById(data.root_id));
+    instance.getElementById(data.root_id).select();
     instance.on("tap", "node", ({ target }) => setSelected(target.data()));
     return () => { instance.destroy(); };
   }, [data]);
@@ -76,14 +76,17 @@ export function PointGraph({ target, session, copy }: {
     </select></label>
     {selected && <div className="card">
       <strong>{selected.label}</strong>
-      <p>{[selected.frame, selected.revision].filter(Boolean).join(" · ")}</p>
+      <p>{[selected.frame, selected.view, selected.revision].filter(Boolean).join(" · ")}</p>
       {selected.xyz_mm && <p>{selected.xyz_mm.join(", ")} mm</p>}
       {selected.previous_mm != null && <span>{selected.previous_mm} → </span>}
       {selected.value_mm != null && <span>{selected.value_mm} mm</span>}
       {selected.reason && <p>{selected.reason}</p>}
       {selected.context && <p>{selected.context}</p>}
       {selected.formula && <pre>{selected.formula}</pre>}
-      {selected.artifact_id && <a href={artifactUrl(session, selected.artifact_id)} target="_blank" rel="noreferrer">{copy.openSource}</a>}
+      {selected.artifact_id && <p><a
+        href={artifactUrl(session, selected.artifact_id) +
+          (selected.dimension_id ? `#inspect-${encodeURIComponent(selected.dimension_id)}` : "")}
+        target="_blank" rel="noreferrer">{copy.openSource}</a></p>}
     </div>}
   </section>;
 }

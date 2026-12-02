@@ -28,6 +28,16 @@ def evaluate(expression, fields, depth=0):
     return result
 
 
+def inputs_for(expression):
+    if isinstance(expression, Input):
+        return {expression.id}
+    if isinstance(expression, Scale):
+        return inputs_for(expression.arg)
+    if isinstance(expression, (Sum, Difference)):
+        return inputs_for(expression.left) | inputs_for(expression.right)
+    return set()
+
+
 def history(split):
     if split not in ("train", "holdout"):
         raise ValueError("Unknown history split")

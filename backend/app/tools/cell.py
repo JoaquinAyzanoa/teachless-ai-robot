@@ -67,6 +67,28 @@ class Profile(Contract):
     sample_joint_deg: PositiveFloat
 
 
+class RobotPolicy(Contract):
+    policy_id: Identifier
+    workspace_z_mm: tuple[float, float]
+    workspace_radius_mm: PositiveFloat
+    gripper_aperture_mm: tuple[PositiveFloat, PositiveFloat]
+    grasp_offset_base_mm: PositiveFloat
+    grasp_offset_side_mm: PositiveFloat
+    fixture_retreat_mm: PositiveFloat
+    corrected_tool_retreat_mm: PositiveFloat
+    transfer_overhead_mm: PositiveFloat
+    max_contact_penetration_mm: PositiveFloat
+    max_support_gap_mm: PositiveFloat
+
+    @model_validator(mode="after")
+    def ordered_limits(self):
+        if self.workspace_z_mm[0] >= self.workspace_z_mm[1]:
+            raise ValueError("Invalid workspace height range")
+        if self.gripper_aperture_mm[0] >= self.gripper_aperture_mm[1]:
+            raise ValueError("Invalid gripper aperture range")
+        return self
+
+
 class PartBinding(Contract):
     revision_id: Identifier
     support_faces: tuple[Identifier, ...]
@@ -104,6 +126,10 @@ def frames() -> dict[str, Pose]:
 
 def profile() -> Profile:
     return Profile.model_validate_json((FIXTURE_DIR / "profile.json").read_bytes())
+
+
+def robot_policy() -> RobotPolicy:
+    return RobotPolicy.model_validate_json((FIXTURE_DIR / "robot-policy.json").read_bytes())
 
 
 def reference_program():

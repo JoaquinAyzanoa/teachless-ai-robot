@@ -3,6 +3,7 @@
 import asyncio
 import fcntl
 import json
+import logging
 
 from backend.app.agents.anthropic_client import AnthropicProvider, ProviderUnavailable
 from backend.app.agents.director.agent import finish_specialist, reply
@@ -11,6 +12,8 @@ from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
 from backend.app.storage.jobs import Job, Jobs
 from backend.app.workflows.publish import Publication, publish
+
+logger = logging.getLogger(__name__)
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
@@ -140,6 +143,7 @@ async def work(jobs: Jobs, store: ArtifactStore, provider=None, memory=None) -> 
         except (ValueError, KeyError, ProviderUnavailable) as error:
             publish(jobs, job, None, error=str(error))
         except Exception:
+            logger.exception("Unexpected failure in %s (job %s)", job.operation, job.id)
             publish(jobs, job, None, error="The worker could not complete this operation")
 
 

@@ -10,7 +10,9 @@ from backend.app.storage.agent_memory import record
 from backend.app.storage.db import Database
 from backend.app.storage.graph import Graph
 from backend.app.storage.jobs import Jobs, encode
-from backend.app.storage.project_evidence import project_pending
+from backend.app.storage.project_evidence import calculation, project_pending
+from backend.app.workflows.compile_candidate import candidate
+from backend.app.workflows.reference_playback import reference_rules
 
 
 def test_graph_replays_versioned_points_and_links_memory_to_original_event(tmp_path):
@@ -58,3 +60,25 @@ def test_graph_replays_versioned_points_and_links_memory_to_original_event(tmp_p
             assert {n["revision"] for n in version["nodes"]} == {revision}
     finally:
         graph.close()
+
+
+def test_program_evidence_links_only_dependencies_to_exact_drawing_dimensions():
+    size = {"part.length": 120, "part.width": 40, "part.height": 16}
+    program, _, explanations = candidate("set", "approved-variant", reference_rules(), size)
+    point = next(p for p in program.points if p.point_id == "tray_approach")
+    drawing = {
+        field: {"dimension_id": f"dim-{name}", "feature_id": "body", "parameter_id": name,
+                "view_id": "front", "value_mm": value, "artifact_id": "svg", "mapping_id": "map"}
+        for field, value in size.items() for name in [field.split(".")[1]]
+    }
+    nodes, edges = calculation("calc", {
+        "point": point.model_dump(mode="json"), "session_id": "s", "candidate_revision": program.revision,
+        "geometry_revision": program.geometry_revision, "rule_set_id": program.rule_set_id,
+        "geometry_report_id": "geometry", "drawing_dimensions": drawing,
+        "policy_id": "known-policy", "explanation": explanations[point.point_id],
+    })
+    dim, = [properties for _, label, properties in nodes if label == "Dimension"]
+    assert (dim["dimension_id"], dim["artifact_id"], dim["revision"]) == ("dim-height", "svg", "approved-variant")
+    assert {"MEASURES", "PARAMETER_OF", "IN_REVISION", "IN_FRAME", "GOVERNED_BY"} <= {
+        relation for _, relation, _ in edges
+    }

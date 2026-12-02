@@ -1,11 +1,12 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from backend.app.tools.cell import frames
+from backend.app.tools.cell import frames, robot_policy
 from backend.app.tools.robotics.reach import home_configuration, tcp_pose
 
 
 def transform_points(program, scenario, model, *, cell_frames=None):
+    policy = robot_policy()
     cell_frames = cell_frames or frames()
     tray = cell_frames[scenario.pose.parent]
     part = tray.compose(scenario.pose)
@@ -17,8 +18,6 @@ def transform_points(program, scenario, model, *, cell_frames=None):
         rotation = Rotation.from_euler("z", 180, degrees=True) * rotation
     part_rotation = part.rotation
     grasp = next(point for point in program.points if point.point_id == "grasp")
-    local_tool = part_rotation.inv() * rotation
-    seat_rotation = seat.rotation * local_tool
     targets = {}
     home, home_rotation = tcp_pose(model, home_configuration(model))
     for point in program.points:
@@ -29,16 +28,30 @@ def transform_points(program, scenario, model, *, cell_frames=None):
             position = np.asarray(part.apply(point.xyz_mm))
             orientation = rotation if point.orientation_mode == "support_down" else part_rotation * orientation
             if point.orientation_mode == "support_down":
-                position[2] += 24 if scenario.orientation in ("left", "right") else 16
+                position[2] += (
+                    policy.grasp_offset_side_mm if scenario.orientation in ("left", "right")
+                    else policy.grasp_offset_base_mm
+                )
         elif point.frame_id == "tray":
             grasp_xy = part.apply(grasp.xyz_mm)
             position = np.asarray([*grasp_xy[:2], tray.xyz_mm[2] + position[2]])
             orientation = rotation
-        elif point.frame_id == "seat":
-            position = np.asarray(seat.apply(grasp.xyz_mm)) + position
-            orientation = seat_rotation
         targets[point.point_id] = (position, orientation)
+    grasp_position, grasp_rotation = targets["grasp"]
+    offset = grasp_rotation.inv().apply(np.asarray(part.xyz_mm) - grasp_position)
+    orientation = grasp_rotation.inv() * part.rotation
+    targets.update(seat_targets(seat, offset, orientation, program.transfer_height_mm, policy))
     return targets
+
+
+def seat_targets(seat, tcp_to_part_offset, tcp_to_part_rotation, transfer_height, policy):
+    rotation = seat.rotation * tcp_to_part_rotation.inv()
+    position = np.asarray(seat.xyz_mm) - rotation.apply(tcp_to_part_offset)
+    retreat = (
+        -rotation.apply([0, 0, 1]) * policy.corrected_tool_retreat_mm if transfer_height
+        else np.array([0, 0, policy.fixture_retreat_mm])
+    )
+    return {"seat": (position, rotation), "seat_approach": (position + retreat, rotation)}
 
 
 def fit_support(scenario, dimensions):

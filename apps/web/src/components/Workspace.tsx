@@ -61,7 +61,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
-  const meshId = variantOpen && variant ? variant.mesh_id : originalMeshId;
+  const meshId = variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
   useEffect(() => {
     setFace(null);
     setError(false);

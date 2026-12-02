@@ -7,7 +7,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from backend.app.tools.cell import profile
+from backend.app.tools.cell import profile, robot_policy
 
 TCP = "robot/gripper/pinch"
 ARM_NAMES = (
@@ -39,8 +39,16 @@ def tcp_pose(model, qpos):
     return site.xpos.copy() * 1000, Rotation.from_matrix(site.xmat.reshape(3, 3).copy())
 
 
+def inside_workspace(xyz_mm, policy):
+    return (
+        np.isfinite(xyz_mm).all()
+        and policy.workspace_z_mm[0] <= xyz_mm[2] <= policy.workspace_z_mm[1]
+        and np.linalg.norm(xyz_mm) <= policy.workspace_radius_mm
+    )
+
+
 def solve_pose(model, xyz_mm, rotation, seed, *, max_steps=145, precise=False):
-    if not (np.isfinite(xyz_mm).all() and -30 <= xyz_mm[2] <= 850 and np.linalg.norm(xyz_mm) < 950):
+    if not inside_workspace(xyz_mm, robot_policy()):
         raise ValueError("Point outside cell workspace")
     configuration = mink.Configuration(model, q=seed)
     task = mink.FrameTask(TCP, "site", position_cost=1.0, orientation_cost=0.25, lm_damping=1e-4)

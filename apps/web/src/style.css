@@ -29,9 +29,9 @@ select, textarea { background: var(--white); border: 1px solid var(--line); bord
 .panel { background: var(--white); border: 1px solid var(--line); border-radius: 24px; padding: 20px; box-shadow: 0 12px 30px rgb(13 42 82 / .05); }
 .entry { max-width: 470px; margin: 8vh auto; display: grid; gap: 16px; }
 label { display: grid; gap: 5px; }
-.workbench { display: grid; grid-template-columns: minmax(295px, 360px) minmax(0, 1fr); gap: 15px; padding: 16px; min-height: calc(100dvh - 68px); }
-.chat { display: flex; flex-direction: column; min-height: 580px; gap: 12px; }
-.messages { display: grid; align-content: start; gap: 12px; overflow-y: auto; flex: 1; max-height: 60vh; }
+.workbench { display: grid; grid-template-columns: minmax(295px, 360px) minmax(0, 1fr); gap: 15px; padding: 16px; height: calc(100dvh - 70px); }
+.chat { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+.messages { display: grid; align-content: start; gap: 12px; overflow-y: auto; overflow-wrap: anywhere; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); }
 .message, .card, .progress { background: var(--ice-blue); border-radius: 14px; padding: 12px; margin: 0; }
 .message.user { background: var(--navy); color: var(--white); justify-self: end; }
 .progress, .job { color: var(--secondary); font-size: .9rem; }
@@ -42,12 +42,14 @@ label { display: grid; gap: 5px; }
 .fileButton { position: relative; }
 .fileButton input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .fileButton:focus-within { outline: 2px solid var(--focus); }
-.workspace { display: grid; grid-template-rows: auto 1fr; gap: 14px; }
+.workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; overflow: auto; }
 .canvas { display: grid; place-content: center; text-align: center; color: var(--secondary); background: var(--ice-blue); border-radius: 14px; min-height: 250px; overflow: hidden; }
 .canvas img { object-fit: contain; max-width: 100%; max-height: 65vh; }
 .error, [role=alert] { color: var(--error); }
 @media (max-width: 770px) {
-  .workbench { grid-template-columns: 1fr; }
+  .workbench { grid-template-columns: 1fr; height: auto; }
+  .chat { min-height: 580px; }
+  .messages { max-height: 60vh; }
   .entry { margin: 20px auto; }
   .top { gap: 12px; }
   .selection { display: none; }

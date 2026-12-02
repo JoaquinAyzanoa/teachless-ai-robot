@@ -81,6 +81,33 @@ def test_sketch_comparison_uses_independent_named_measures():
     assert (difference["expected_mm"], difference["actual_mm"]) == (20, 21)
 
 
+def test_sketch_comparison_verifies_an_individual_hole_coordinate():
+    from backend.app.agents.cad.reconstruct import sketch_differences
+    from backend.app.domain.geometry_report import BuildProposal
+    from backend.app.domain.sketch import Sketch
+
+    sketch = Sketch.model_validate({
+        "views": ["top"],
+        "observations": [{"kind": "numeric", "field_id": "left-x", "feature_id": "left",
+                          "label": "Left axis X", "value": 25, "unit": "mm",
+                          "region": {"xmin": .1, "xmax": .9, "ymin": .1, "ymax": .2}}],
+    })
+    plan = BuildProposal.model_validate({
+        "script": "unused", "parameters_mm": {},
+        "bindings": [{"field_id": "left-x", "measure": "cylinder-coordinate",
+                      "axis": 0, "centre_mm": [25, 20, 13]}],
+    })
+    left = {"kind": "CYLINDER", "center": [25, 20, 13], "axis": [0, 0, 1],
+            "axis_origin": [25, 20, 16]}
+    right = {"kind": "CYLINDER", "center": [75, 20, 12], "axis": [0, 0, 1],
+             "axis_origin": [75, 20, 16]}
+    assert not sketch_differences(sketch, plan, {"faces": [left, right]})
+    assert sketch_differences(sketch, plan, {"faces": [right]})[0]["actual_mm"] is None
+    wrong = sketch.model_copy(update={"observations": (sketch.observations[0].model_copy(update={"value": 26}),)})
+    diff, = sketch_differences(wrong, plan, {"faces": [left, right]})
+    assert (diff["expected_mm"], diff["actual_mm"]) == (26, 25)
+
+
 def test_worker_rebuilds_after_measured_rejection(tmp_path):
     import asyncio
 

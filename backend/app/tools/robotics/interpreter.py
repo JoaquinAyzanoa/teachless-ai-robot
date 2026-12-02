@@ -1,15 +1,19 @@
 """Execute the same neutral program against an explicit part pose."""
 
-from math import ceil, radians
+from math import ceil, degrees, radians
+
+from pydantic import TypeAdapter
 
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from backend.app.tools.cell import frames, profile
+from backend.app.domain.program import Action
+from backend.app.tools.cell import frames, profile, reference_program, robot_policy
 from backend.app.tools.robotics.clearance import Clearance
-from backend.app.tools.robotics.frames import transform_points
+from backend.app.tools.robotics.frames import seat_targets, transform_points
 from backend.app.tools.robotics.joint_path import interpolate, path_between
+from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.reach import (
     TCP, arm_indices, home_configuration, reachable_pose, solve_pose,
 )
@@ -28,6 +32,7 @@ def interpret(program, model, scenario, *, check=None, abort=None):
     finger_joints = joint_indices(model)
     arm = arm_indices(model)
     resolution = profile()
+    policy = robot_policy()
     relative = frames()[scenario.pose.parent].compose(scenario.pose)
     piece_xyz, piece_rot = np.asarray(relative.xyz_mm), relative.rotation
     targets = transform_points(program, scenario, model)
@@ -36,7 +41,7 @@ def interpret(program, model, scenario, *, check=None, abort=None):
     attach_rotation = None
     result = Trajectory(scenario.scenario_id)
     time = 0.0
-    aperture = 85.0
+    aperture = policy.gripper_aperture_mm[1]
     outcome = "tray"
 
     def update():
@@ -64,6 +69,7 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                 lo = angle
             else:
                 hi = angle
+        return float(gap)
 
     def record(step, dt):
         nonlocal time, piece_xyz, piece_rot
@@ -101,14 +107,10 @@ def interpret(program, model, scenario, *, check=None, abort=None):
     def planned_joint(motion, position, orientation):
         plan_data = mujoco.MjData(model)
         scan = Clearance(model, resolution.clearance_mm + .25)
-        limits = {int(model.jnt_qposadr[i]): model.jnt_range[i]
-                  for i in range(model.njnt) if model.jnt_limited[i]}
+        checks = MotionChecks(model, policy)
 
         def valid(positions):
             if abort and abort():
-                return False
-            if any(not (limits[i][0] <= value <= limits[i][1])
-                   for i, value in zip(arm, positions) if i in limits):
                 return False
             plan_data.qpos[:] = qpos
             plan_data.qpos[arm] = positions
@@ -123,7 +125,8 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                 pq = (rotate * attach_rotation).as_quat()
                 plan_data.mocap_quat[0] = [pq[3], *pq[:3]]
                 mujoco.mj_forward(model, plan_data)
-            return scan(plan_data, {"step": motion.id, "mode": outcome, "t": time}) is None
+            sample = {"step": motion.id, "mode": outcome, "t": time}
+            return not (checks.check(plan_data, sample) or scan(plan_data, sample))
 
         start = qpos[arm].copy()
         goals = []
@@ -180,47 +183,59 @@ def interpret(program, model, scenario, *, check=None, abort=None):
 
     move = None
     try:
+        expected = TypeAdapter(tuple[Action, ...]).validate_python(reference_program()["actions"])
+        if program.actions != expected:
+            raise ValueError("Program changes the approved movement or signal sequence")
         record("start", 0)
         for move in program.actions:
             if move.kind in ("open_gripper", "close_gripper"):
                 if move.kind == "close_gripper":
                     width = program.part_size_mm[2 if scenario.orientation in ("left", "right") else 1]
-                    if not 4 <= width <= 85:
+                    if not policy.gripper_aperture_mm[0] <= width <= policy.gripper_aperture_mm[1]:
                         raise ValueError(f"Grasp width {width:.2f} mm outside gripper aperture")
                     position, rotation = tcp()
-                    goal, _ = targets["grasp"]
-                    if np.linalg.norm(position - goal) > resolution.position_mm:
+                    goal, target_rotation = targets["grasp"]
+                    error_mm = float(np.linalg.norm(position - goal))
+                    error_rad = (target_rotation.inv() * rotation).magnitude()
+                    result.pose_errors["grasp"] = {"position_mm": error_mm, "angle_deg": degrees(error_rad)}
+                    if error_mm > resolution.position_mm or error_rad > radians(resolution.angle_deg):
                         raise ValueError("Tool did not reach the grasp site")
                     attach_offset = rotation.inv().apply(piece_xyz - position)
                     attach_rotation = rotation.inv() * piece_rot
-                    seat_rotation = seat.rotation * attach_rotation.inv()
-                    seat_position = np.asarray(seat.xyz_mm) - seat_rotation.apply(attach_offset)
-                    targets["seat"] = seat_position, seat_rotation
-                    retract = (-seat_rotation.apply([0, 0, 1]) * 105
-                               if program.transfer_height_mm else np.array([0, 0, 45]))
-                    targets["seat_approach"] = seat_position + retract, seat_rotation
+                    result.grasp_transform = {
+                        "parent": "tcp", "child": "part", "xyz_mm": attach_offset.tolist(),
+                        "xyzw": attach_rotation.as_quat().tolist(),
+                    }
+                    targets.update(seat_targets(
+                        seat, attach_offset, attach_rotation, program.transfer_height_mm, policy,
+                    ))
                     outcome = "attached"
                     aperture = width
                 elif attach_offset is not None:
-                    error_mm = np.linalg.norm(piece_xyz - seat.xyz_mm)
+                    error_mm = float(np.linalg.norm(piece_xyz - seat.xyz_mm))
                     error_rad = (seat.rotation.inv() * piece_rot).magnitude()
+                    result.pose_errors["seat"] = {"position_mm": error_mm, "angle_deg": degrees(error_rad)}
                     if error_mm > resolution.position_mm or error_rad > radians(resolution.angle_deg):
                         raise ValueError("Part did not reach the fixture seat")
                     attach_offset = attach_rotation = None
                     outcome = "seated"
-                    aperture = 85.0
+                    aperture = policy.gripper_aperture_mm[1]
                 else:
-                    aperture = 85.0
-                set_aperture(aperture)
+                    aperture = policy.gripper_aperture_mm[1]
+                actual_aperture = set_aperture(aperture)
+                result.apertures_mm[move.id] = actual_aperture
+                if abs(aperture - actual_aperture) > policy.max_support_gap_mm:
+                    raise ValueError("Gripper did not reach the commanded aperture")
                 record(move.id, .2)
                 continue
             position, orientation = targets[move.target]
             if move.id == "transfer" and attach_offset is not None and program.transfer_height_mm:
                 start, source_rotation = tcp()
-                level = max(program.transfer_height_mm, start[2], position[2] + 30)
+                level = max(program.transfer_height_mm, start[2], position[2] + policy.transfer_overhead_mm)
                 raised = np.array([start[0], start[1], level])
                 linear_to(raised, source_rotation, move.id)
-            if move.kind == "move_joint" and program.transfer_height_mm and move.id in {"transfer", "return"}:
+            if move.kind == "move_joint" and ((move.id == "approach" and check is not None)
+                    or (program.transfer_height_mm and move.id in {"transfer", "return"})):
                 planned_joint(move, position, orientation)
             elif move.kind == "move_joint":
                 start = qpos.copy()
@@ -234,6 +249,9 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                     record(move.id, duration / count)
             else:
                 linear_to(position, orientation, move.id, move.speed_mm_s)
+        if (outcome != "seated" or aperture != policy.gripper_aperture_mm[1]
+                or not np.allclose(qpos[arm], home_configuration(model)[arm], rtol=0, atol=1e-8)):
+            raise ValueError("Program did not seat and release the part and return home")
     except ValueError as error:
         result.status = "failed"
         if result.diagnostic is None:

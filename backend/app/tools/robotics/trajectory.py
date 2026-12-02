@@ -13,6 +13,9 @@ class Trajectory:
     steps: list[dict] = field(default_factory=list)
     status: str = "passed"
     diagnostic: dict | None = None
+    pose_errors: dict = field(default_factory=dict)
+    apertures_mm: dict[str, float] = field(default_factory=dict)
+    grasp_transform: dict | None = None
 
     def add(self, data, step, mode, time, piece_xyz, piece_rot, width):
         tcp = data.site("robot/gripper/pinch")
@@ -24,7 +27,7 @@ class Trajectory:
         })
 
 
-def serialize_playback(model, trajectory: Trajectory):
+def serialize_playback(model, trajectory: Trajectory, mesh=None):
     data = mujoco.MjData(model)
     visuals = []
     geometry = []
@@ -37,9 +40,9 @@ def serialize_playback(model, trajectory: Trajectory):
         item = {"id": index, "name": name or f"geom-{index}", "body_id": int(model.geom_bodyid[index]),
                 "rgba": model.geom_rgba[index].tolist(), "size": model.geom_size[index].tolist()}
         if category == mujoco.mjtGeom.mjGEOM_MESH:
-            mesh = int(model.geom_dataid[index])
-            v, n = int(model.mesh_vertadr[mesh]), int(model.mesh_vertnum[mesh])
-            f, m = int(model.mesh_faceadr[mesh]), int(model.mesh_facenum[mesh])
+            mesh_id = int(model.geom_dataid[index])
+            v, n = int(model.mesh_vertadr[mesh_id]), int(model.mesh_vertnum[mesh_id])
+            f, m = int(model.mesh_faceadr[mesh_id]), int(model.mesh_facenum[mesh_id])
             item.update({"type": "mesh", "vertices": model.mesh_vert[v:v+n].reshape(-1).tolist(),
                          "indices": model.mesh_face[f:f+m].reshape(-1).tolist()})
         elif category == mujoco.mjtGeom.mjGEOM_BOX:
@@ -48,6 +51,11 @@ def serialize_playback(model, trajectory: Trajectory):
             item["type"] = "cylinder"
         else:
             continue
+        if name == "piece_body" and mesh is not None:
+            vertices = np.asarray(mesh["vertices"]).reshape(-1, 3) / 1000
+            origin = np.asarray(mesh["bounds_mm"][0]) / 1000 + model.geom_pos[index]
+            item.update(type="mesh", vertices=(vertices - origin).ravel().tolist(),
+                        indices=mesh["indices"])
         geometry.append(index)
         visuals.append(item)
     frames = []

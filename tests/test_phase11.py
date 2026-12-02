@@ -28,4 +28,5 @@ def test_section_dimensions_reference_the_actual_two_holes(tmp_path):
     assert {d["view_id"] for d in diameters} == {"section-1", "section-2"}
     assert [d["center_mm"][0] for d in diameters] == pytest.approx((25, 75))
     assert all(d["value_mm"] == pytest.approx(8) and d["dimension_id"] in ids for d in diameters)
+    assert all(f"inspect-{d['dimension_id']}" in ids for d in diameters)
     assert var["revision_id"] == svg.revision

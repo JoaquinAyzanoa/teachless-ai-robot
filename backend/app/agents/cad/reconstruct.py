@@ -31,6 +31,11 @@ async def measure(store, job, name, model, revision, reference=None):
     return read_json_output(out_dir / "report.json"), out_dir
 
 
+def measured_cylinder(faces, center, tolerance):
+    matches = [face for face in faces if math.dist(face["center"], center) <= tolerance]
+    return matches[0] if len(matches) == 1 else None
+
+
 def sketch_differences(sketch: Sketch, plan: BuildProposal, inventory: dict):
     bindings = {binding.field_id: binding for binding in plan.bindings}
     result = []
@@ -41,11 +46,16 @@ def sketch_differences(sketch: Sketch, plan: BuildProposal, inventory: dict):
         nominal = field.value_mm if isinstance(field, Numeric) else None
         if binding and binding.measure == "extent" and binding.axis is not None:
             actual = inventory["size_mm"][binding.axis]
-        elif binding and binding.centre_mm and observed_faces:
-            face = min(observed_faces, key=lambda x: math.dist(x["center"], binding.centre_mm))
-            if math.dist(face["center"], binding.centre_mm) <= profile().cad_mm:
-                key = "diameter_mm" if binding.measure == "cylinder-diameter" else "depth_mm"
-                actual = face[key]
+        elif binding and binding.centre_mm is not None:
+            face = measured_cylinder(observed_faces, binding.centre_mm, profile().cad_mm)
+            if face is not None:
+                if binding.measure == "cylinder-coordinate":
+                    axis = binding.axis
+                    if axis is not None and abs(face["axis"][axis]) <= 1e-8:
+                        actual = face["axis_origin"][axis]
+                else:
+                    key = "diameter_mm" if binding.measure == "cylinder-diameter" else "depth_mm"
+                    actual = face[key]
         if isinstance(field, Through):
             if not (binding and binding.measure == "cylinder-depth" and binding.axis is not None
                     and actual and abs(actual - inventory["size_mm"][binding.axis]) <= profile().sketch_mm):
@@ -97,8 +107,12 @@ async def reconstruct(jobs, store, job, source, provider, *, context=()):
             "build(parameters), using CadQuery with parameters for each independent dimension. "
             "Choose each parameter's meaning by its role. Support arbitrary profiles/booleans/curves "
             "where appropriate. Maintain the supplied coordinates and origin. For a sketch, supply "
-            "one measurement binding per observation. Bind extents by axis 0/1/2 or cylinders by their "
-            "measured face centroid and depth axis. Do not modify the source dimensions yet. "
+            "one measurement binding per observation. Bind extents by axis 0/1/2. For diameter, depth "
+            "or a dimension locating the center of a hole, use cylinder-diameter, cylinder-depth "
+            "or cylinder-coordinate respectively. Supply centre_mm as the predicted center of the "
+            "cylindrical face halfway along the drilled depth. For cylinder-coordinate supply axis "
+            "0/1/2 for the requested global X/Y/Z coordinate transverse to the hole. For through "
+            "holes supply the depth axis. Keep the dimensions from the source unchanged. "
             f"Independent source measurements:\n{geometry}"
         )
         if context:

@@ -5,12 +5,13 @@ import json
 from graphlib import TopologicalSorter
 from uuid import uuid4
 
+from backend.app.domain.drawing import DrawingMap
 from backend.app.domain.program import CorrectRule, ProgramV1
 from backend.app.domain.rules import Rule
-from backend.app.tools.cell import catalog, load_scene, profile, reference_program, scenarios
-from backend.app.tools.robotics.frames import transform_points
+from backend.app.tools.cell import catalog, load_scene, profile, reference_program, robot_policy, scenarios
+from backend.app.tools.robotics.frames import fit_support, transform_points
 from backend.app.tools.robotics.reach import home_configuration, reachable_pose
-from backend.app.tools.rule_evaluator import evaluate
+from backend.app.tools.rule_evaluator import evaluate, inputs_for
 from backend.app.workflows.publish import Publication
 
 TARGETS = {"grasp.x": "grasp", "tray_approach.z": "tray_approach"}
@@ -49,13 +50,16 @@ def candidate(rule_set_id, geometry_revision, rule_entries, measurements, before
     l, w, h = [measurements[f"part.{field}"] for field in ("length", "width", "height")]
     grasp_x, _ = fields["grasp.x"]
     approach_z, _ = fields["tray_approach.z"]
+    if not 0 <= grasp_x <= l:
+        return None, [{"point_id": "grasp", "target": "grasp.x", "reason": "grasp_outside_part"}], {}
+    policy = robot_policy()
     points = [
         {"point_id": "safe", "frame_id": "home", "xyz_mm": [0, 0, 0]},
         {"point_id": "tray_approach", "frame_id": "tray", "xyz_mm": [0, 0, approach_z],
          "orientation_mode": "support_down"},
         {"point_id": "grasp", "frame_id": "part", "xyz_mm": [grasp_x, w / 2, h / 2],
          "orientation_mode": "support_down"},
-        {"point_id": "seat_approach", "frame_id": "seat", "xyz_mm": [0, 0, 45],
+        {"point_id": "seat_approach", "frame_id": "seat", "xyz_mm": [0, 0, policy.fixture_retreat_mm],
          "orientation_mode": "seat_from_grasp"},
         {"point_id": "seat", "frame_id": "seat", "xyz_mm": [0, 0, 0],
          "orientation_mode": "seat_from_grasp"},
@@ -77,9 +81,13 @@ def candidate(rule_set_id, geometry_revision, rule_entries, measurements, before
                 prior = evaluate(rule.expr, old)
             except (KeyError, ValueError):
                 prior = None
+            used = inputs_for(rule.expr)
+            if point.point_id == "grasp":
+                used |= {"part.width", "part.height"}
             evidence[point.point_id] = {
                 "target": target, "previous_mm": prior, "value_mm": value,
-                "entry": applied, "inputs": measurements, "original_inputs": old,
+                "entry": applied, "inputs": {name: measurements[name] for name in sorted(used)},
+                "original_inputs": {name: old[name] for name in sorted(used)},
             }
         else:
             evidence[point.point_id] = {
@@ -94,7 +102,7 @@ def reach_diagnostics(program):
     home = home_configuration(model)
     pending = {}
     for scenario in scenarios():
-        resolved = transform_points(program, scenario, model)
+        resolved = transform_points(program, fit_support(scenario, program.part_size_mm), model)
         for point_id, (position, orientation) in resolved.items():
             try:
                 reachable_pose(model, position, orientation, home)
@@ -129,6 +137,42 @@ def measurements(store, row):
     return dict(zip(("part.length", "part.width", "part.height"), data["size_mm"], strict=True))
 
 
+def approved_dimensions(jobs, store, session_id, revision, measured):
+    with jobs.db.connect() as conn:
+        review = conn.execute(
+            """SELECT artifact_ids_json FROM reviews WHERE session_id=? AND revision=?
+               AND kind='variant_drawing' AND decision='accept' ORDER BY rowid DESC LIMIT 1""",
+            (session_id, revision),
+        ).fetchone()
+    if review is None:
+        raise ValueError("Approve this variant drawing before generating the program")
+    rows = {r["kind"]: r for r in (
+        jobs.artifact(session_id, item) for item in json.loads(review["artifact_ids_json"])
+    )}
+    svg, metadata = rows["drawing"], rows["drawing_map"]
+    if svg["revision"] != revision or metadata["revision"] != revision:
+        raise ValueError("Drawing artifacts belong to another revision")
+    layout = DrawingMap.model_validate_json(store.path(metadata["path"]).read_bytes())
+    if layout.revision_id != revision:
+        raise ValueError("Drawing map belongs to another revision")
+    result = {}
+    for dimension in layout.dimensions:
+        if dimension.feature_id != "body":
+            continue
+        field = f"part.{dimension.parameter_id}"
+        if field in measured:
+            if abs(dimension.value_mm - measured[field]) > profile().cad_mm:
+                raise ValueError(f"Drawing dimension disagrees with measured {field}")
+            result[field] = {
+                "dimension_id": dimension.dimension_id, "parameter_id": dimension.parameter_id,
+                "feature_id": dimension.feature_id, "view_id": dimension.view_id,
+                "value_mm": dimension.value_mm, "artifact_id": svg["id"], "mapping_id": metadata["id"],
+            }
+    if set(result) != set(measured):
+        raise ValueError("Approved drawing is missing a measured body dimension")
+    return result
+
+
 async def compile_candidate(jobs, store, job):
     rule_set_id = job.payload["artifact_id"]
     row = jobs.artifact(job.session_id, rule_set_id)
@@ -139,6 +183,7 @@ async def compile_candidate(jobs, store, job):
     if geometry is None:
         raise ValueError("No measured geometry for the approved variant")
     current = measurements(store, geometry)
+    drawing = approved_dimensions(jobs, store, job.session_id, job.source_revision, current)
     original = baseline_geometry(jobs, store, job.session_id)
     program, pending, explanation = candidate(
         rule_set_id, job.source_revision, entries, current,
@@ -163,6 +208,7 @@ async def compile_candidate(jobs, store, job):
         "geometry_revision": job.source_revision, "program_id": file.id, "rule_set_id": rule_set_id,
         "geometry_report_id": geometry["id"], "point": p.model_dump(mode="json"),
         "explanation": explanation[p.point_id],
+        "drawing_dimensions": drawing, "policy_id": robot_policy().policy_id,
     }) for p in program.points)
     return Publication((file,), evidence=evidence, events=(
         {"type": "CUSTOM", "name": "candidate.ready", "value": {

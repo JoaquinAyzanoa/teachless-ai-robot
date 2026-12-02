@@ -7,6 +7,7 @@ from backend.app.tools.cell import frames, scenarios
 from backend.app.tools.robotics.interpreter import interpret
 from backend.app.tools.robotics.reach import arm_indices, home_configuration
 from backend.app.tools.robotics.scene import model_for
+from backend.app.tools.robotics.trajectory import serialize_playback
 from backend.app.workflows.compile_candidate import candidate
 from backend.app.workflows.reference_playback import reference_rules
 
@@ -25,6 +26,9 @@ def test_reference_completes_grasp_place_and_return(prepared, scenario_id):
     scenario = next(s for s in scenarios() if s.scenario_id == scenario_id)
     trajectory = interpret(prepared, model, scenario)
     assert trajectory.status == "passed", trajectory.diagnostic
+    assert trajectory.apertures_mm["release"] == pytest.approx(85, abs=.01)
+    assert trajectory.apertures_mm["close"] == pytest.approx(40 if scenario_id == "A-base0" else 16, abs=.01)
+    assert trajectory.grasp_transform["parent"] == "tcp"
     carry = [step for step in trajectory.steps if step["mode"] == "attached"]
     offsets = []
     for step in carry:
@@ -46,3 +50,23 @@ def test_incompatible_aperture_prevents_lifting(prepared):
     assert trajectory.status == "failed"
     assert "aperture" in trajectory.diagnostic["reason"]
     assert not any(step["mode"] == "attached" for step in trajectory.steps)
+
+
+def test_reference_sequence_and_signals_cannot_be_omitted(prepared):
+    program = prepared.model_copy(update={"actions": prepared.actions[:-1]})
+    model = model_for(program.part_size_mm)
+    trajectory = interpret(program, model, scenarios()[0])
+    assert trajectory.status == "failed"
+    assert "sequence" in trajectory.diagnostic["reason"]
+    assert not trajectory.steps
+
+
+def test_playback_renders_the_approved_mesh_inside_the_collision_envelope(prepared):
+    model = model_for(prepared.part_size_mm)
+    trajectory = interpret(prepared, model, scenarios()[0])
+    mesh = {"bounds_mm": [[10, 20, 30], [110, 60, 46]],
+            "vertices": [10, 20, 30, 110, 20, 30, 10, 60, 30], "indices": [0, 1, 2]}
+    playback = serialize_playback(model, trajectory, mesh)
+    part, = [geom for geom in playback["geometry"] if geom["name"] == "piece_body"]
+    assert part["type"] == "mesh" and part["indices"] == [0, 1, 2]
+    assert part["vertices"][:3] == pytest.approx((-.05, -.02, -.008))

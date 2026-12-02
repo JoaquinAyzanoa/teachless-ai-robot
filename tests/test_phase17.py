@@ -2,8 +2,9 @@ import mujoco
 import pytest
 
 from backend.app.infra.settings import ROOT
-from backend.app.tools.cell import scenarios
+from backend.app.tools.cell import robot_policy, scenarios
 from backend.app.tools.robotics.clearance import Clearance, signed_distance_mm
+from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.scenario import IntervalClearance, run_scenario
 from backend.app.tools.robotics.scene import model_for
 from backend.app.workflows.compile_candidate import candidate
@@ -43,6 +44,24 @@ def test_signed_distance_and_collision_between_safe_endpoints():
         failure = limited(data, {"qpos": [], "piece_mm": [pos, 0, 0], "piece_xyzw": [0, 0, 0, 1],
                                  "mode": "tray", "step": "move", "t": idx})
     assert failure["status"] == "inconclusive"
+
+
+def test_workspace_and_joint_limits_are_checked_in_actual_kinematic_samples():
+    model = mujoco.MjModel.from_xml_string("""
+        <mujoco><worldbody><body>
+          <joint type="slide" axis="1 0 0" range="0 1.1"/>
+          <geom type="box" size=".01 .01 .01"/>
+          <site name="robot/gripper/pinch"/>
+        </body></worldbody></mujoco>
+    """)
+    checker = MotionChecks(model, robot_policy())
+    data = mujoco.MjData(model)
+    step = {"step": "transfer", "t": 1.0}
+    for position, reason in ((.8, None), (1.0, "point outside cell workspace"), (1.2, "joint limit exceeded")):
+        data.qpos[0] = position
+        mujoco.mj_forward(model, data)
+        failure = checker.check(data, step)
+        assert (failure and failure["reason"]) == reason
 
 
 def test_revised_transfer_passes_every_scenario():

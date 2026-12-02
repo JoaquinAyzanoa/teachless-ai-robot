@@ -28,6 +28,25 @@ def load_program(jobs, store, session, artifact_id):
     return ProgramV1.model_validate_json(store.path(artifact["path"]).read_bytes())
 
 
+def validated_mesh(jobs, store, session_id, program):
+    """Select the CAD mesh sealed with the approved variant revision."""
+    with jobs.db.connect() as conn:
+        review = conn.execute(
+            """SELECT artifact_ids_json FROM reviews WHERE session_id=? AND revision=?
+               AND kind='variant_drawing' AND decision='accept' ORDER BY rowid DESC LIMIT 1""",
+            (session_id, program.geometry_revision),
+        ).fetchone()
+    if review is None:
+        return None
+    ids = json.loads(review["artifact_ids_json"])
+    for item in ids:
+        row = jobs.artifact(session_id, item)
+        if row["kind"] == "mesh" and row["revision"] == program.geometry_revision:
+            payload = store.path(row["path"]).read_bytes()
+            return json.loads(payload)
+    return None
+
+
 async def validate_batch(jobs, store, job):
     from backend.app.workflows.release import cell_digest
 
@@ -39,13 +58,14 @@ async def validate_batch(jobs, store, job):
     directory = store.attempt_dir(job.id, job.attempt)
     cancelled = Event()
     model = model_for(program.part_size_mm)
+    mesh = validated_mesh(jobs, store, job.session_id, program)
     files, rows = [], []
     try:
         for index, scenario in enumerate(scenarios()):
             trajectory, row = await asyncio.to_thread(
                 run_scenario, program, model, scenario, abort=cancelled.is_set,
             )
-            playback = await asyncio.to_thread(serialize_playback, model, trajectory)
+            playback = await asyncio.to_thread(serialize_playback, model, trajectory, mesh)
             path = directory / f"{scenario.scenario_id}.json"
             path.write_text(json.dumps(playback, allow_nan=False, separators=(",", ":")))
             item = store.seal(path, program.revision, "trajectory")
@@ -127,7 +147,10 @@ def apply_correction(jobs, store, job):
         calculation["candidate_revision"] = revised.revision
         calculation["program_id"] = file.id
         point = calculation["point"]["point_id"]
-        calculation["correction"] = decision["value"]
+        if point in {"seat_approach", "seat", "safe"}:
+            calculation["correction"] = {
+                **decision["value"], **old["proposal"], "artifact_id": artifact["id"],
+            }
         evidence.append((f"calculation:{job.session_id}:{revised.revision}:{point}", calculation))
     return Publication((file,), evidence=tuple(evidence), events=(
         decision, {"type": "CUSTOM", "name": "candidate.ready", "value": {

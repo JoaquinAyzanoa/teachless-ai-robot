@@ -11,6 +11,7 @@ from pydantic import Field, PositiveFloat
 
 from backend.app.agents.cad.agent import cad_attempts, solve
 from backend.app.agents.cad.reconstruct import build_model, measure, reconstruction_publication
+from backend.app.domain.drawing import DrawingMap
 from backend.app.domain.geometry import Contract, Identifier, millimetres
 from backend.app.domain.geometry_report import BuildProposal
 from backend.app.domain.selection import fixed_interval
@@ -105,13 +106,10 @@ def approved_inputs(jobs, store, job, request: EditRequest):
     if request.mapping_id not in ids:
         raise ValueError("Selection belongs to another drawing")
     rows = {r["kind"]: r for r in (jobs.artifact(job.session_id, a) for a in ids)}
-    mapping = read_json_output(store.path(rows["drawing_map"]["path"]))
-    dimensions = [d for d in mapping["dimensions"] if d["dimension_id"] == request.dimension_id]
-    if len(dimensions) != 1:
-        raise ValueError("Select exactly one dimension in the active drawing")
-    if mapping["revision_id"] != job.source_revision:
+    mapping = DrawingMap.model_validate_json(store.path(rows["drawing_map"]["path"]).read_bytes())
+    if mapping.revision_id != job.source_revision:
         raise ValueError("Selection belongs to another revision")
-    return rows, dimensions[0]
+    return rows, mapping.dimension(request.dimension_id).model_dump(mode="json", exclude_none=True)
 
 
 async def edit(jobs, store, job, provider, *, context=()):

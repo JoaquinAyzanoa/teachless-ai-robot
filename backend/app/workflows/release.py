@@ -36,7 +36,7 @@ def all_scenarios_passed(expected_ids, results):
 
 def cell_digest():
     digest = hashlib.sha256()
-    for name in ("scene.xml", "frames.json", "scenarios.json", "profile.json", "menagerie-revision"):
+    for name in ("scene.xml", "frames.json", "scenarios.json", "profile.json", "program.json", "robot-policy.json", "menagerie-revision"):
         digest.update(name.encode())
         digest.update((FIXTURE_DIR / name).read_bytes())
     return digest.hexdigest()

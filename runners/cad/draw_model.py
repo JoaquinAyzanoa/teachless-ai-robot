@@ -162,6 +162,10 @@ def main():
                              "font-family": "system-ui, sans-serif"})
     for index, (view, paths) in enumerate(views):
         draw_view(svg, view, paths, index, [d for d in dimensions if d["view_id"] == view])
+    for dimension in dimensions:
+        x, y, w, h = dimension["hit_box"]
+        elem(svg, "view", id=f"inspect-{dimension['dimension_id']}",
+             viewBox=f"{x - 8} {y - 60} {w + 16} {h + 90}")
     ET.ElementTree(svg).write("/output/drawing.svg", encoding="unicode")
     Path("/output/drawing-map.json").write_text(json.dumps({
         "revision_id": job["revision_id"], "width": width, "height": height, "dimensions": dimensions,

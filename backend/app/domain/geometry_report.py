@@ -7,7 +7,7 @@ from backend.app.domain.geometry import Contract, Identifier, Vector
 
 class Binding(Contract):
     field_id: Identifier
-    measure: Literal["extent", "cylinder-diameter", "cylinder-depth"]
+    measure: Literal["extent", "cylinder-diameter", "cylinder-depth", "cylinder-coordinate"]
     axis: Literal[0, 1, 2] | None = None
     centre_mm: Vector | None = None
 

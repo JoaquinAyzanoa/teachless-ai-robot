@@ -3,6 +3,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import replace
 
+from backend.app.domain.drawing import DrawingMap
 from backend.app.infra.cad_runner import run_cad_async
 from backend.app.tools.geometry import cad_directories, copy_runner, read_json_output
 
@@ -15,12 +16,12 @@ async def generate_drawing(store, job, model, revision, name="drawing"):
     (inputs / "manifest.json").write_text(json.dumps({"revision_id": revision}))
     await run_cad_async(inputs, outputs, "draw_model.py")
     svg_path, map_path = outputs / "drawing.svg", outputs / "drawing-map.json"
-    layout = read_json_output(map_path)
+    layout = DrawingMap.model_validate(read_json_output(map_path))
     root = ET.parse(svg_path).getroot()
     ids = [node.get("id") for node in root.iter() if node.get("id")]
-    mapped = [element["dimension_id"] for element in layout["dimensions"]]
-    if layout["revision_id"] != revision or len(mapped) != len(set(mapped)):
-        raise ValueError("Invalid drawing revision or duplicate dimension")
+    mapped = [dimension.dimension_id for dimension in layout.dimensions]
+    if layout.revision_id != revision:
+        raise ValueError("Invalid drawing revision")
     if any(ids.count(identifier) != 1 for identifier in mapped):
         raise ValueError("Dimension is missing in the drawing")
     return store.seal(svg_path, revision, "drawing"), store.seal(map_path, revision, "drawing_map")

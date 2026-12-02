@@ -5,6 +5,8 @@ from itertools import combinations
 import mujoco
 import numpy as np
 
+from backend.app.tools.cell import robot_policy
+
 
 def signed_distance_mm(model, data, a, b, max_mm=30):
     segment = np.zeros(6)
@@ -63,45 +65,73 @@ def contact_pair(first, second, step):
 class Clearance:
     def __init__(self, model, required_mm):
         self.model = model
+        self.policy = robot_policy()
         self.required_mm = required_mm
         self.pairs = collision_pairs(model)
         self.first = np.asarray([a[0] for a, _ in self.pairs], dtype=int)
         self.second = np.asarray([b[0] for _, b in self.pairs], dtype=int)
         self.radii = model.geom_rbound[self.first] + model.geom_rbound[self.second]
+        self.limits_by_phase = {}
         self.minimum = 30.0
         self.closest = None
+        self.closest_time = None
         self.piece = [i for i in range(model.ngeom) if model.geom(i).name.startswith("piece_")]
         self.pads = [
             [model.geom(f"robot/gripper/{side}_pad{number}").id for number in (1, 2)]
             for side in ("left", "right")
         ] if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "robot/gripper/left_pad1") >= 0 else []
 
-    def __call__(self, data, step):
+    def measure(self, data, step, *, track=True, limits=None):
         bound = np.linalg.norm(data.geom_xpos[self.first] - data.geom_xpos[self.second], axis=1)
         close = np.flatnonzero(bound - self.radii <= .03)
+        gaps = np.full(len(self.pairs), 30.0)
+        if limits is None:
+            phase = (step["step"], step["mode"])
+            if phase not in self.limits_by_phase:
+                self.limits_by_phase[phase] = np.array([
+                    -self.policy.max_contact_penetration_mm if contact_pair(first, second, step)
+                    else self.required_mm for first, second in self.pairs
+                ])
+            limits = self.limits_by_phase[phase]
         for index in close:
             first, second = self.pairs[index]
             i, j = first[0], second[0]
-            is_contact = contact_pair(first, second, step)
-            required_mm = -1.0 if is_contact else self.required_mm
+            required_mm = limits[index]
             distance, segment = signed_distance_mm(self.model, data, i, j)
-            if not is_contact and distance < self.minimum:
+            gaps[index] = distance
+            if track and required_mm >= 0 and distance < self.minimum:
                 self.minimum = distance
                 self.closest = (first[1], second[1])
+                self.closest_time = step["t"]
             if distance < required_mm - 1e-5:
-                return {
+                return gaps, limits, {
                     "reason": "collision" if distance < 0 else "insufficient clearance",
                     "step": step["step"], "time": step["t"], "distance_mm": distance,
                     "required_mm": required_mm, "geometries": [first[1], second[1]],
                     "geom_ids": [i, j], "segment_mm": segment,
                 }
+        return gaps, limits, None
+
+    def __call__(self, data, step):
+        return self.measure(data, step)[2]
+
+    def support_contact(self, data, step, supports):
+        for support in supports:
+            geom_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, support)
+            if geom_id < 0:
+                continue
+            gap = min((signed_distance_mm(self.model, data, geom_id, part)[0]
+                       for part in self.piece), default=30)
+            if gap > self.policy.max_support_gap_mm:
+                return {"reason": "support contact missing", "step": step["step"],
+                        "time": step["t"], "geometries": [support, "piece"], "distance_mm": gap}
         return None
 
     def grasp_contact(self, data, step):
         for side in self.pads:
             gap = min((signed_distance_mm(self.model, data, pad, part)[0]
                        for pad in side for part in self.piece), default=30)
-            if gap > 1:
+            if gap > self.policy.max_support_gap_mm:
                 return {"reason": "grasp contact missing", "step": step["step"],
                         "time": step["t"], "distance_mm": gap}
         return None

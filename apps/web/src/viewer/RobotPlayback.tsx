@@ -70,7 +70,7 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0 }: {
     scene.background = new Color("#f3f7fc");
     const camera = new PerspectiveCamera(38, 1, .01, 20);
     camera.up.set(0, 0, 1);
-    camera.position.set(1.7, -1.6, 1.25);
+    camera.position.set(.66, -1.76, 1.42);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(.34, 0, .28);
     controls.update();

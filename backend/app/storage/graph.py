@@ -4,11 +4,13 @@ from neo4j import GraphDatabase
 
 RELATIONS = frozenset({
     "DERIVED_FROM", "APPLIED", "USED", "MEASURES", "SUPPORTED_BY", "GROUNDED_IN",
-    "CONSULTED", "PRODUCED_BY", "SUPERSEDES",
+    "CONSULTED", "PRODUCED_BY", "SUPERSEDES", "IN_REVISION", "PARAMETER_OF",
+    "IN_FRAME", "GOVERNED_BY",
 })
 LABELS = frozenset({
     "Point", "Calculation", "Rule", "Measurement", "HistoricalProgram",
-    "Decision", "SourceEvent", "AgentMemory", "Assignment",
+    "Decision", "SourceEvent", "AgentMemory", "Assignment", "Dimension",
+    "Parameter", "Feature", "PartRevision", "Frame", "Policy", "SimulationBatch",
 })
 
 
@@ -49,7 +51,7 @@ class Graph:
     def read(self, root_key):
         with self.driver.session() as session:
             result = session.run(
-                """MATCH path=(root:Evidence {key:$key})-[*0..4]->(:Evidence)
+                """MATCH path=(root:Evidence {key:$key})-[*0..5]->(:Evidence)
                    RETURN nodes(path) AS nodes, relationships(path) AS edges LIMIT 100""",
                 key=root_key,
             )
