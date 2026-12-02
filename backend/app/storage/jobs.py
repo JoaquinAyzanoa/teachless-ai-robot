@@ -67,7 +67,7 @@ class Jobs:
             if prior["request_hash"] != request_hash:
                 raise Conflict("Command ID already exists with different input")
             return prior["id"]
-        if operation != "preview_step" and session["active_revision"] != revision:
+        if operation not in {"preview_step", "redraw_sheet"} and session["active_revision"] != revision:
             raise Conflict("Source revision is stale")
         job_id = uuid4().hex
         conn.execute(
@@ -78,14 +78,14 @@ class Jobs:
         self.event(conn, session_id, {"type": "CUSTOM", "name": "job.queued", "value": {
             "operation": operation, "artifact_id": payload.get("artifact_id"),
         }}, job_id)
-        if operation == "chat" and isinstance(payload.get("message"), str) and payload["message"].strip():
+        if operation in {"chat", "edit_parameter"} and isinstance(payload.get("message"), str) and payload["message"].strip():
             from backend.app.storage.agent_memory import remember_event
 
             seq = self.event(conn, session_id, {
                 "type": "CUSTOM", "name": "chat.message", "value": {"text": payload["message"]},
             }, job_id)
             remember_event(conn, session, seq, role="director", kind="request",
-                           subject_id="chat", summary=payload["message"])
+                           subject_id=payload.get("dimension_id", "chat"), summary=payload["message"])
         return job_id
 
     def claim(self) -> Job | None:

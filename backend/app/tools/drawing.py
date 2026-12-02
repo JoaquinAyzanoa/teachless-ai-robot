@@ -6,6 +6,7 @@ from dataclasses import replace
 from backend.app.domain.drawing import DrawingMap
 from backend.app.infra.cad_runner import run_cad_async
 from backend.app.tools.geometry import cad_directories, copy_runner, read_json_output
+from backend.app.workflows.publish import Publication
 
 
 async def generate_drawing(store, job, model, revision, name="drawing"):
@@ -39,3 +40,21 @@ async def original_review(store, job, result):
         result, artifacts=(*result.artifacts, drawing, mapping), review_kind="original_drawing",
         events=(*result.events, {"type": "CUSTOM", "name": "drawing.ready", "value": value}),
     )
+
+
+async def redraw_sheet(jobs, store, job):
+    original_id = job.payload["artifact_id"]
+    original = jobs.artifact(job.session_id, original_id)
+    with jobs.db.connect() as conn:
+        step = conn.execute(
+            "SELECT path FROM artifacts WHERE session_id=? AND revision=? AND kind='step'",
+            (job.session_id, original["revision"]),
+        ).fetchone()
+    if original["kind"] != "drawing" or step is None:
+        raise ValueError("The drawing's solid could not be found")
+    drawing, mapping = await generate_drawing(store, job, store.path(step["path"]), original["revision"])
+    return Publication(artifacts=(drawing, mapping), events=(
+        {"type": "CUSTOM", "name": "drawing.sheet_ready", "value": {
+            "original_id": original_id, "drawing_id": drawing.id, "mapping_id": mapping.id,
+        }},
+    ))

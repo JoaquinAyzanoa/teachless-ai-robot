@@ -37,3 +37,45 @@ test("opens the original drawing automatically and keeps its dimensions independ
   await expect(first).toHaveAttribute("aria-pressed", "false");
   await expect(second).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the conversation groups CAD activity and opens review comments on demand", async ({ page }) => {
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    const meta = { jobId: "cad-job", attempt: 1 };
+    const events = [
+      { type: "CUSTOM", name: "artifact.uploaded", value: { artifact_id: "part", revision_id: "source", kind: "step", filename: "housing.step" } },
+      { type: "CUSTOM", name: "job.queued", value: { operation: "build_step_original" }, metadata: meta },
+      { type: "RUN_STARTED", metadata: meta },
+      { type: "CUSTOM", name: "job.progress", value: { message: "Measuring original geometry" }, metadata: meta },
+      { type: "CUSTOM", name: "tool.status", value: { name: "submit_result", status: "completed" }, metadata: meta },
+      { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "internal-revision", kind: "original_drawing", source_id: "part" } },
+      { type: "RUN_FINISHED", metadata: meta },
+    ];
+    await route.fulfill({ json: { ...snapshot, last_seq: events.length, events: events.map((event, i) => ({ seq: i + 1, event })) } });
+  });
+  let submitted: unknown;
+  await page.route("**/commands", (route) => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: {} });
+  });
+  await page.goto("/");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  const activity = chat.locator("[data-job-id=cad-job]");
+  await expect(activity).toHaveCount(1);
+  await expect(chat.getByText("Geometry check")).toBeHidden();
+  await activity.getByText("Verify CAD model").click();
+  await expect(chat.getByText("Geometry check")).toBeVisible();
+  await expect(chat.getByText("Check result")).toBeVisible();
+  await expect(chat.getByText("submit_result")).toHaveCount(0);
+  await expect(chat.getByText("internal-revision")).toHaveCount(0);
+  const review = chat.locator(".review");
+  await expect(review.getByText("Original drawing")).toBeVisible();
+  await expect(review.getByRole("textbox")).toHaveCount(0);
+  await review.getByRole("button", { name: "Add a comment" }).click();
+  await review.getByRole("textbox", { name: "Review comment" }).fill("Check this view.");
+  await review.getByRole("button", { name: "Send comments" }).click();
+  await expect.poll(() => submitted).toMatchObject({
+    kind: "review", revision_id: "internal-revision",
+    payload: { review_id: "review", decision: "comment", comment: "Check this view." },
+  });
+});

@@ -24,6 +24,7 @@ class DrawingDimension(Contract):
 
 class DrawingMap(Contract):
     revision_id: Identifier
+    sheet_version: Literal[1] | None = None
     width: PositiveFloat
     height: PositiveFloat
     dimensions: tuple[DrawingDimension, ...]

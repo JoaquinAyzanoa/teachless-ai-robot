@@ -94,6 +94,9 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       value.parent_revision === revision)) as
     (Drawing & { label: string; before_mm: number; after_mm: number }) | undefined;
   const drawing = variant ?? originalDrawing;
+  const displayDrawing = drawing && [...events].reverse().map(({ event }) => custom(event, "drawing.sheet_ready"))
+    .find((value) => value?.original_id === drawing.drawing_id) as
+    Pick<Drawing, "drawing_id" | "mapping_id"> | undefined;
   const automaticDrawingId = !variant && originalDrawing?.auto_open ? originalDrawing.drawing_id : undefined;
   useEffect(() => {
     if (!automaticDrawingId) return;
@@ -143,8 +146,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       : attachment ? <div className="artifact">
       <div className="artifact-header">
         <strong>{attachment.filename}</strong>
-        <span>{variantOpen && variant ? copy.variant : copy.original} ·
-          {" "}{(variantOpen && variant ? variant.revision_id : attachment.revision_id).slice(0, 15)}</span>
+        {variantOpen && variant ? <span title={variant.revision_id}>{copy.variant} · {variant.revision_id.slice(0, 15)}</span>
+          : <span title={attachment.revision_id}>{copy.original}</span>}
         {face && <span>{copy.face} {face}</span>}
         {automaticJob && ["CUSTOM", "RUN_STARTED"].includes(automaticJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
@@ -152,7 +155,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
         {confirmed && original?.binding_id === confirmed.artifact_id && !draftGrasp &&
-          <span role="status">{copy.graspConfirmed} · {confirmed.grasp_faces.join(" / ")}</span>}
+          <span role="status" title={confirmed.grasp_faces.join(" / ")}>{copy.graspConfirmed}</span>}
         {binding && original && !draftGrasp && <button onClick={() => {
           setPlayingOriginal(false);
           setDrawingOpen(false);
@@ -184,7 +187,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         : refreshFailure ? <p role="alert">{refreshFailure}</p> : <p role="status">{copy.preparingSimulation}</p>
       : drawingOpen && drawing ? <>
           {variant && <p>{variant.label} · {variant.before_mm} → {variant.after_mm} mm</p>}
-          <DrawingView key={drawing.revision_id} drawing={drawing} session={session} copy={copy}
+          <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}
             onSelect={(dimension) => onDimension(drawing, dimension)} />
         </>
         : comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />

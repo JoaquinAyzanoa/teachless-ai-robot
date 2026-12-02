@@ -1,5 +1,4 @@
-import { useRef, useState, type DragEvent } from "react";
-import type { BaseEvent } from "@ag-ui/core";
+import { useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
@@ -12,16 +11,12 @@ import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
 import { ReviewCard, type Review } from "./ReviewCard";
 
-function jobInfo(events: SessionEvent[]) {
-  const jobs = new Map<string, BaseEvent>();
-  for (const { event } of events) {
-    const id = (event.metadata as { jobId?: unknown } | undefined)?.jobId;
-    if (typeof id !== "string") continue;
-    if (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
-      jobs.set(id, event);
-    }
-  }
-  return jobs;
+import { chatActivity, ChatActivity } from "./ChatActivity";
+
+function Message({ text, user, copy }: { text: string; user?: boolean; copy: Copy }) {
+  return <article className={`message ${user ? "user" : "assistant"}`} aria-label={user ? copy.you : copy.assistant}>
+    <p>{text}</p>
+  </article>;
 }
 
 export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence, locale }: {
@@ -32,6 +27,13 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   selected: { dimension: Dimension; drawing: Drawing } | null;
 }) {
   const dragDepth = useRef(0);
+  const transcript = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  useLayoutEffect(() => {
+    if (followLatest.current && transcript.current) {
+      transcript.current.scrollTop = transcript.current.scrollHeight;
+    }
+  }, [events]);
   const [draggingFile, setDraggingFile] = useState(false);
   const [draft, setDraft] = useState("");
   const [reference, setReference] = useState<{ dimension: string; value: string } | null>(null);
@@ -50,7 +52,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       reviews.get(decided.review_id)!.decision = decided.decision;
     }
   }
-  const jobs = jobInfo(events);
+  const activities = chatActivity(events, copy);
   const candidateEvent = [...events].reverse().find(({ event }) =>
     custom(event, "candidate.ready")?.geometry_revision === revision
     || custom(event, "candidate.pending")?.revision_id === revision);
@@ -80,6 +82,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     if (!draft.trim() || sending || (selected && !selectedReference)) return;
     setSending(true);
     setError(null);
+    followLatest.current = true;
     try {
       const kind = selected ? "edit_parameter" : "chat";
       const payload = selected ? {
@@ -103,6 +106,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   async function upload(file?: File) {
     if (!file) return;
     setError(null);
+    followLatest.current = true;
     const form = new FormData();
     form.append("file", file);
     try {
@@ -143,31 +147,32 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   return <section className="panel chat" aria-label={copy.chat}
     onDragEnter={enterFileDrag} onDragOver={allowFileDrop} onDragLeave={leaveFileDrag} onDrop={dropFile}>
     {draggingFile && <div className="attachment-drop" role="status">{copy.dropAttachment}</div>}
-    <h2>{copy.chat}</h2>
-    <div className="messages" role="log">
-      <p className="message">{copy.welcome}</p>
+    <header className="chat-header">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Zm3 5h8m-8 3h5" />
+      </svg>
+      <h2>{copy.chat}</h2>
+    </header>
+    <div className="messages" role="log" ref={transcript} onScroll={(event) => {
+      const area = event.currentTarget;
+      followLatest.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72;
+    }}>
+      <Message text={copy.welcome} copy={copy} />
       {events.map(({ seq, event }) => {
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
-        const tool = custom(event, "tool.status"), progress = custom(event, "job.progress");
-        const cadAttempt = custom(event, "cad.attempt");
-        if (user || response) return <p className={`message ${user ? "user" : ""}`} key={seq}>{(user ?? response).text}</p>;
-        const recalled = custom(event, "memory.consulted");
-        if (recalled) return <div className="actions" key={seq}>
-          {(recalled.memory_ids as string[]).map((id, i) => <button key={id}
-            onClick={() => onEvidence({ kind: "memory", memory: id })}>{copy.openSource} {i + 1}</button>)}
-        </div>;
-        const replay = custom(event, "release.replaying");
-        if (replay && replay.finished === 8) return <p className="progress" key={seq}>{copy.replaying} · 8/8</p>;
-        if (custom(event, "rules.analyzing")) return <p className="progress" key={seq}>{copy.analyzeRules}</p>;
-        if (tool || cadAttempt) return <details className="progress" key={seq}>
-          <summary>{tool ? `${copy.operation} · ${tool.name}` : `${copy.cadAttempt} ${cadAttempt.attempt}`}</summary>
-          <p>{tool
-            ? tool.status === "completed" ? copy.complete : copy.failure
-            : cadAttempt.status === "passed" ? copy.complete : copy.pending}</p>
-          {cadAttempt?.diagnostic && <pre>{JSON.stringify(cadAttempt.diagnostic, null, 2)}</pre>}
-        </details>;
-        if (progress) return <p className="progress" key={seq}>{progress.message}</p>;
-        return null;
+        if (user || response) return <Message key={seq} text={(user ?? response).text} user={!!user} copy={copy} />;
+        const activity = activities.get(seq);
+        if (activity) return <ChatActivity key={seq} activity={activity} copy={copy}
+          invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />;
+        const requested = custom(event, "review.requested");
+        const review = requested && reviews.get(requested.review_id);
+        if (review && !review.decision && review.source_id && review.source_id !== attachment?.artifact_id) return null;
+        return review ? <ReviewCard key={seq} review={review} copy={copy}
+          decide={async (review, decision, comment) => {
+            await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
+              decision, comment: comment || null }, review.revision_id);
+          }} /> : null;
       })}
       {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
         copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
@@ -179,24 +184,15 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending} />}
       {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
-      {[...reviews.values()].filter((review) =>
-        review.decision || !review.source_id || review.source_id === attachment?.artifact_id
-      ).map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}
-        decide={async (review, decision, comment) => {
-          await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
-            decision, comment: comment || null }, review.revision_id);
-        }} />)}
-      {[...jobs].map(([jobId, event]) => <div className="job" data-job-id={jobId} key={jobId}>
-        {event.type === "RUN_STARTED" && <><span>{copy.working}</span><button onClick={() => void invoke("cancel", { job_id: jobId })}>{copy.cancel}</button></>}
-        {event.type === "RUN_FINISHED" && <span>{copy.complete}</span>}
-        {event.type === "RUN_ERROR" && <><span>{(event as BaseEvent & { code?: string }).code === "cancelled" ? copy.cancelled : copy.failure}</span>
-          {(event as BaseEvent & { code?: string }).code !== "cancelled" &&
-            <span>{(event as BaseEvent & { message?: string }).message}</span>}
-          {(event as BaseEvent & { code?: string }).code === "failed" && <button onClick={() => void invoke("retry", { job_id: jobId })}>{copy.retry}</button>}</>}
-      </div>)}
     </div>
     <form className="compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <textarea aria-label={copy.placeholder} placeholder={copy.placeholder} value={draft} onChange={(event) => setDraft(event.target.value)} />
+      <textarea aria-label={copy.placeholder} placeholder={copy.placeholder} value={draft} onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            void send();
+          }
+        }} />
       {selected && <div className="card">
         <strong>{selected.dimension.label} · {selected.dimension.value_mm} mm</strong>
         {options.length > 1 && <label>{copy.fixedReference}
@@ -210,8 +206,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           </select>
         </label>}
       </div>}
-      {attachment && <span>{copy.attachment} · {attachment.filename}</span>}
-      <div className="actions">
+      <div className="compose-tools">
         <label className="fileButton" title={copy.attach}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -223,7 +218,20 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             void upload(file);
           }} />
         </label>
-        <button className="primary" type="submit" disabled={!draft.trim() || sending || (!!selected && !selectedReference)}>{copy.send}</button>
+        {attachment && <span className="attachment-chip" title={attachment.filename} aria-label={`${copy.attachment} · ${attachment.filename}`}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 3h8l4 4v14H6zM14 3v5h4" />
+          </svg>
+          <span>{attachment.filename}</span>
+        </span>}
+        <button className="primary send-button" type="submit" aria-label={copy.send} title={copy.send}
+          disabled={!draft.trim() || sending || (!!selected && !selectedReference)}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 19V5m-6 6 6-6 6 6" />
+          </svg>
+        </button>
       </div>
       {error && <p role="alert">{error}</p>}
     </form>

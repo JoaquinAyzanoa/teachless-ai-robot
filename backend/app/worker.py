@@ -49,6 +49,10 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.tools.sketch import complete_fields
 
         return complete_fields(jobs, store, job)
+    if job.operation == "redraw_sheet":
+        from backend.app.tools.drawing import redraw_sheet
+
+        return await redraw_sheet(jobs, store, job)
     if job.operation == "preview_step":
         from backend.app.tools.geometry import preview_step
 

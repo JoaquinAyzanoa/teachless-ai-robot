@@ -75,3 +75,17 @@ def artifact(session_id: str, artifact_id: str):
         raise HTTPException(404, "Artifact not found") from error
     return FileResponse(path, media_type=MIMES.get(row["kind"], "application/octet-stream"),
                         headers={"X-Artifact-Revision": row["revision"], "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/{session_id}/drawings/{drawing_id}/refresh", status_code=202)
+def refresh_drawing(session_id: str, drawing_id: str):
+    jobs = service_jobs()
+    try:
+        row = jobs.artifact(session_id, drawing_id)
+        if row["kind"] != "drawing":
+            raise KeyError(drawing_id)
+        job_id = jobs.submit(session_id, f"drawing-sheet:1:{drawing_id}", "redraw_sheet",
+                             {"artifact_id": drawing_id}, None)
+        return {"job_id": job_id}
+    except KeyError as error:
+        raise HTTPException(404, "Drawing not found") from error

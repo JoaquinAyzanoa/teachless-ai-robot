@@ -22,7 +22,7 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             return row["state"]
         if row["cancel_requested"]:
             state = "cancelled"
-        elif job.operation != "preview_step" and session["active_revision"] != job.source_revision:
+        elif job.operation not in {"preview_step", "redraw_sheet"} and session["active_revision"] != job.source_revision:
             state = "superseded"
         elif (job.operation == "build_step_original"
               and jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]):

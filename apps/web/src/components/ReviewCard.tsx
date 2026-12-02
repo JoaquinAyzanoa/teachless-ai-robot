@@ -7,37 +7,53 @@ export type Review = {
   source_id?: string;
 };
 
+const statuses = { accept: "accepted", reject: "rejected", comment: "commented" } as const;
+
 export function ReviewCard({ review, copy, decide }: {
   review: Review; copy: Copy;
   decide: (review: Review, decision: string, comment: string) => Promise<void>;
 }) {
   const [comment, setComment] = useState("");
-  const [sending, setSending] = useState(null as string | null);
+  const [showComment, setShowComment] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState(false);
+  const label = review.kind === "variant_drawing" ? copy.variantDrawing : copy.originalDrawing;
+  const status = review.decision && statuses[review.decision as keyof typeof statuses];
+
   async function submit(decision: string) {
-    setSending(decision);
+    setSending(true);
     setError(false);
     try {
       await decide(review, decision, comment);
     } catch {
       setError(true);
     } finally {
-      setSending(null);
+      setSending(false);
     }
   }
-  return (
-    <section className="card review">
-      <strong>{review.kind.replaceAll("_", " ")} · {review.revision_id}</strong>
-      <p>{review.decision ? copy[review.decision as "accept" | "reject" | "comment"] : copy.pending}</p>
-      {!review.decision && <>
-        <label>{copy.observation}<textarea value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-        <div className="actions">
-          <button type="button" className="primary" disabled={sending !== null} onClick={() => void submit("accept")}>{copy.accept}</button>
-          <button type="button" disabled={sending !== null} onClick={() => void submit("reject")}>{copy.reject}</button>
-          <button type="button" disabled={sending !== null || !comment.trim()} onClick={() => void submit("comment")}>{copy.comment}</button>
-        </div>
-      </>}
-      {error && <span role="alert">{copy.actionError}</span>}
-    </section>
-  );
+
+  return <section className="review" data-decision={review.decision}>
+    <div className="review-heading">
+      <svg className="review-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5 4h14v16H5zM8 16l7-7m-6 2 4 4m-2-6 1 1m1-3 1 1m1-3 2 2" />
+      </svg>
+      <strong title={review.revision_id}>{label}</strong>
+      <span className="review-status">{status ? copy[status] : copy.pending}</span>
+    </div>
+    {!review.decision && <>
+      {showComment && <label className="review-comment">{copy.observation}
+        <textarea value={comment} onChange={(event) => setComment(event.target.value)} />
+      </label>}
+      <div className="actions review-actions">
+        <button type="button" className="primary" disabled={sending} onClick={() => void submit("accept")}>{copy.accept}</button>
+        <button type="button" disabled={sending} onClick={() => void submit("reject")}>{copy.reject}</button>
+        {showComment && <button type="button" disabled={sending || !comment.trim()} onClick={() => void submit("comment")}>{copy.comment}</button>}
+        <button type="button" className="review-comment-toggle" aria-expanded={showComment} onClick={() => setShowComment(!showComment)}>
+          {showComment ? copy.hideComment : copy.addComment}
+        </button>
+      </div>
+    </>}
+    {error && <span role="alert">{copy.actionError}</span>}
+  </section>;
 }

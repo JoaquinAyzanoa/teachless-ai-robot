@@ -12,12 +12,14 @@ export type Dimension = {
   label: string; value_mm: number; hit_box: [number, number, number, number];
   reference_options: string[];
 };
-export type DrawingMap = { revision_id: string; width: number; height: number; dimensions: Dimension[] };
+export type DrawingMap = { sheet_version?: number; revision_id: string; width: number; height: number; dimensions: Dimension[] };
 
-export function DrawingView({ drawing, session, copy, onSelect }: {
-  drawing: Drawing; session: string; copy: Copy; onSelect?: (dimension: Dimension) => void;
+export function DrawingView({ drawing, display = drawing, session, copy, onSelect }: {
+  drawing: Drawing; display?: Pick<Drawing, "drawing_id" | "mapping_id">;
+  session: string; copy: Copy; onSelect?: (dimension: Dimension) => void;
 }) {
-  const [map, setMap] = useState<DrawingMap | null>(null);
+  const [layout, setLayout] = useState<{ id: string; map: DrawingMap } | null>(null);
+  const map = layout?.id === display.mapping_id ? layout?.map : null;
   const [focus, setFocus] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [stroke, setStroke] = useState<DOMPoint[]>([]);
@@ -26,13 +28,21 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    request<DrawingMap>(`/sessions/${session}/artifacts/${drawing.mapping_id}`, {
+    setError(false);
+    request<DrawingMap>(`/sessions/${session}/artifacts/${display.mapping_id}`, {
       signal: controller.signal,
     }).then((model) => {
-      if (!controller.signal.aborted) setMap(model);
+      if (controller.signal.aborted) return;
+      setLayout({ id: display.mapping_id, map: model });
+      if (!model.sheet_version && display.mapping_id === drawing.mapping_id && /^[a-f0-9]{32}$/.test(drawing.drawing_id)) {
+        // Create a presentation of the same STEP. Selection still uses the approved map ID.
+        void request(`/sessions/${session}/drawings/${drawing.drawing_id}/refresh`, {
+          method: "POST",
+        }).catch(() => undefined);
+      }
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [drawing.mapping_id, session]);
+  }, [display.mapping_id, drawing.mapping_id, drawing.drawing_id, session]);
   if (error) return <p role="alert">{copy.actionError}</p>;
   if (!map || map.revision_id !== drawing.revision_id) return <p>{copy.connect}</p>;
 
@@ -42,14 +52,17 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
     onSelect?.(dimension);
   }
 
-  return <div className="sketch-view">
-    <div className="actions">
-      <button onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
-      <span>{Math.round(zoom * 100)}%</span>
-      <button onClick={() => setZoom(Math.min(3, zoom + .25))}>+</button>
-      <span>{drawing.revision_id}</span>
+  const svgUrl = artifactUrl(session, display.drawing_id);
+  return <div className="drawing-view">
+    <div className="drawing-toolbar">
+      <strong title={drawing.revision_id}>{copy.drawing}</strong>
+      <button onClick={() => setZoom(1)}>{copy.fitDrawing}</button>
+      <button title={copy.zoomOut} disabled={zoom === 1} onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
+      <output>{Math.round(zoom * 100)}%</output>
+      <button title={copy.zoomIn} disabled={zoom === 3} onClick={() => setZoom(Math.min(3, zoom + .25))}>+</button>
+      <a className="download" href={svgUrl} download="drawing.svg">{copy.downloadDrawing}</a>
     </div>
-    <div className="sketch-scroll">
+    <div className="drawing-paper">
       <svg viewBox={`0 0 ${map.width} ${map.height}`} style={{ width: `${zoom * 100}%` }}
         aria-label={copy.drawing}
         onPointerDown={(event) => {
@@ -73,7 +86,7 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
           if (hits.length === 1) select(hits[0]);
           else setCandidates(hits);
         }}>
-        <image href={artifactUrl(session, drawing.drawing_id)} width={map.width} height={map.height} />
+        <image href={svgUrl} width={map.width} height={map.height} />
         {map.dimensions.map((dimension) => {
           const [x, y, width, height] = dimension.hit_box;
           return <rect key={dimension.dimension_id} x={x} y={y} width={width} height={height}
