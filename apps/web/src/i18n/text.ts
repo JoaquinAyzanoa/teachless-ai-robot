@@ -2,8 +2,8 @@ import type { Locale } from "../api/session";
 
 export const text = {
   en: {
-    title: "Robot Variants", intro: "Choose a robot and program", arm: "Robot arm", program: "Program", sequence: "Sequence",
-    select: "Choose", open: "Open workspace", ready: "Workspace ready", welcome: "What would you like to do today?",
+    title: "Robot Variants", arm: "Robot arm", sequence: "Sequence",
+    select: "Choose", welcome: "What would you like to do today?",
     workspace: "Workspace", chat: "Conversation", attach: "Attach STEP or photo", send: "Send",
     placeholder: "Describe the part change…", cancel: "Cancel job", retry: "Retry", connect: "Connecting…",
     attachment: "Attachment", empty: "Attach a STEP file or a photo of a drawing to start.",
@@ -49,8 +49,8 @@ export const text = {
     stepError: "The STEP preview could not be opened. Check the job details in the conversation.",
   },
   de: {
-    title: "Robotervarianten", intro: "Roboter und Programm auswählen", arm: "Roboterarm", program: "Programm", sequence: "Sequenz",
-    select: "Auswählen", open: "Arbeitsbereich öffnen", ready: "Arbeitsbereich bereit", welcome: "Was möchten Sie heute tun?",
+    title: "Robotervarianten", arm: "Roboterarm", sequence: "Sequenz",
+    select: "Auswählen", welcome: "Was möchten Sie heute tun?",
     workspace: "Arbeitsbereich", chat: "Unterhaltung", attach: "STEP-Datei oder Foto anhängen", send: "Senden",
     placeholder: "Änderung am Bauteil beschreiben…", cancel: "Auftrag abbrechen", retry: "Erneut versuchen", connect: "Verbindung wird hergestellt…",
     attachment: "Anhang", empty: "Hängen Sie eine STEP-Datei oder das Foto einer Zeichnung an.",

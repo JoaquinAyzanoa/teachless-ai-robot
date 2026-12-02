@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from "react";
-import { command, post, request, type Locale, type ProgramSelection, type Robot, type Snapshot } from "./api/session";
+import { ApiError, command, post, request, type Locale, type ProgramSelection, type Robot, type Snapshot } from "./api/session";
 import type { EvidenceTarget } from "./evidence/PointGraph";
 import type { Dimension, Drawing } from "./drawing/DrawingView";
 import { ChatPanel } from "./components/ChatPanel";
@@ -12,10 +12,8 @@ type SelectionUpdate = { selection: ProgramSelection; seq: number };
 export function App() {
   const [locale, setLocale] = useState<Locale>("en");
   const [robots, setRobots] = useState<Robot[]>([]);
-  const [robot, setRobot] = useState("");
-  const [program, setProgram] = useState("");
-  const [session, setSession] = useState<string | null>(() => sessionStorage.getItem("teachless-session"));
-  const [opening, setOpening] = useState(false);
+  const [session, setSession] = useState<string | null>(null);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [savingSelection, setSavingSelection] = useState<ProgramSelection | null>(null);
   const [savedSelection, setSavedSelection] = useState<SelectionUpdate | null>(null);
   const [error, setError] = useState(false);
@@ -27,42 +25,52 @@ export function App() {
 
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   useEffect(() => {
-    request<{ robots: Robot[] }>("/catalog").then((value) => setRobots(value.robots), () => setError(true));
-  }, []);
-  useEffect(() => {
-    if (!session) return;
     let active = true;
     let stream: EventSource | undefined;
-    request<Snapshot>(`/sessions/${session}`).then((snapshot) => {
+
+    async function connect() {
+      const { robots } = await request<{ robots: Robot[] }>("/catalog");
       if (!active) return;
+
+      const id = sessionStorage.getItem("teachless-session");
+      let snapshot: Snapshot | undefined;
+      if (id) {
+        try {
+          snapshot = await request<Snapshot>(`/sessions/${id}`);
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error;
+          if (!active) return;
+          sessionStorage.removeItem("teachless-session");
+        }
+      }
+      if (!snapshot) {
+        if (!active) return;
+        const robot = robots.find((item) => item.programs.length > 0);
+        const program = robot?.programs[0];
+        if (!robot || !program) throw new Error("No default sequence in the catalog");
+        const created = await post<{ session_id: string }>("/sessions", {
+          robot_id: robot.id, program_id: program.id, locale: "en",
+        });
+        if (!active) return;
+        sessionStorage.setItem("teachless-session", created.session_id);
+        snapshot = await request<Snapshot>(`/sessions/${created.session_id}`);
+      }
+
+      if (!active) return;
+      setRobots(robots);
+      setSession(snapshot.session_id);
       dispatch({ snapshot });
       setLocale(snapshot.context.locale);
-      stream = new EventSource(`/api/v1/sessions/${session}/events?after=${snapshot.last_seq}`);
+      stream = new EventSource(`/api/v1/sessions/${snapshot.session_id}/events?after=${snapshot.last_seq}`);
       stream.onmessage = (message) => dispatch({
         seq: Number(message.lastEventId), event: JSON.parse(message.data),
       });
-    }).catch(() => {
-      if (!active) return;
-      sessionStorage.removeItem("teachless-session");
-      setSession(null);
-      setError(true);
-    });
-    return () => { active = false; stream?.close(); };
-  }, [session]);
-
-  async function open() {
-    setError(false);
-    setOpening(true);
-    try {
-      const result = await post<{ session_id: string }>("/sessions", { robot_id: robot, program_id: program, locale });
-      sessionStorage.setItem("teachless-session", result.session_id);
-      setSession(result.session_id);
-    } catch {
-      setError(true);
-    } finally {
-      setOpening(false);
     }
-  }
+
+    void connect().catch(() => { if (active) setError(true); });
+    return () => { active = false; stream?.close(); };
+  }, [connectionAttempt]);
+
   async function changeLocale(next: Locale) {
     setLocale(next);
     if (session) {
@@ -123,33 +131,25 @@ export function App() {
           </select>
         </label>
       </div>}
-      <select className="language-select" aria-label="Language" value={locale} onChange={(event) => void changeLocale(event.target.value as Locale)}>
+      <select className="language-select" aria-label="Language" disabled={!session} value={locale} onChange={(event) => void changeLocale(event.target.value as Locale)}>
         <option value="en">English</option><option value="de">Deutsch</option>
       </select>
     </header>
-    {error && <p className="error" role="alert">{copy.actionError}</p>}
+    {context && error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
       <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus} onEvidence={setEvidence}
         selected={dimension?.drawing.revision_id === revision ? dimension : null} />
       <Workspace copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
         evidence={evidence} closeEvidence={() => setEvidence(null)}
         onDimension={(drawing, dimension) => setDimension({ drawing, dimension })} />
-    </main> : <main className="entry panel">
-      <h2>{copy.intro}</h2>
-      <p role="status">{robots.length ? copy.ready : copy.connect}</p>
-      <label>{copy.arm}
-        <select aria-label={copy.arm} value={robot} onChange={(event) => { setRobot(event.target.value); setProgram(""); }}>
-          <option value="">{copy.select}</option>
-          {robots.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </label>
-      <label>{copy.program}
-        <select aria-label={copy.program} value={program} disabled={!robot} onChange={(event) => setProgram(event.target.value)}>
-          <option value="">{copy.select}</option>
-          {robots.find((item) => item.id === robot)?.programs.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </label>
-      <button className="primary" disabled={!program || opening || !!session} onClick={() => void open()}>{copy.open}</button>
+    </main> : <main className="startup">
+      {error ? <>
+        <p role="alert">{copy.actionError}</p>
+        <button type="button" onClick={() => {
+          setError(false);
+          setConnectionAttempt((attempt) => attempt + 1);
+        }}>{copy.retry}</button>
+      </> : <p role="status">{copy.connect}</p>}
     </main>}
   </>;
 }

@@ -25,9 +25,6 @@ test("two same-size dimensions can be selected independently by keyboard", async
     })),
   }}));
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await page.getByRole("button", { name: "Show drawing" }).click();
   const first = page.getByRole("button", { name: "Hole 1 8 mm" });
   const second = page.getByRole("button", { name: "Hole 2 8 mm" });

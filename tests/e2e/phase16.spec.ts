@@ -2,9 +2,6 @@ import { expect, test } from "@playwright/test";
 
 test("play the prepared reference, pause, and orbit without advancing time", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
   await page.getByRole("button", { name: "Play original simulation" }).click({ timeout: 20_000 });
   await page.getByRole("button", { name: "Play", exact: true }).click({ timeout: 10_000 });
@@ -58,9 +55,6 @@ test("inspect both proposed faces, correct the pair in 3D and submit the selecte
     return route.fulfill({ json: { job_id: "grasp" }, status: 202 });
   });
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   const review = page.getByRole("region", { name: "Grasp faces" });
   const first = review.getByRole("combobox", { name: "First grasp face", exact: true });
   const second = review.getByRole("combobox", { name: "Second grasp face", exact: true });

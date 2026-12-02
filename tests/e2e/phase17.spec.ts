@@ -24,9 +24,6 @@ test("failures show an X and the correction targets the current batch", async ({
     return route.fulfill({ status: 202, json: { job_id: "rerun" } });
   });
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await page.getByRole("button", { name: "Scenario validation", exact: true }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Scenario validation · 1/8")).toBeVisible();

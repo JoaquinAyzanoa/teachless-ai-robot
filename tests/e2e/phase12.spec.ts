@@ -26,9 +26,6 @@ test("mark the left dimension on a zoomed drawing and submit that exact ID", asy
     return route.fulfill({ status: 202, json: { job_id: "edit" } });
   });
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await page.getByRole("button", { name: "Show drawing" }).click();
   await page.getByRole("button", { name: "+", exact: true }).click();
   const left = page.getByRole("button", { name: "Hole 1 8 mm" });
@@ -66,9 +63,6 @@ test("the pending variant opens its own 3D mesh", async ({ page }) => {
     indices: [0, 1, 2], faces: [{ face_id: "face-0", start: 0, count: 1 }],
   } }));
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await page.getByRole("button", { name: "Show variant solid" }).click();
   await expect(page.getByText("Variant · variant-r2")).toBeVisible();
   await expect(page.locator("canvas[aria-label='3D part']")).toBeVisible();

@@ -19,9 +19,6 @@ test("a point opens its versioned evidence graph", async ({ page }) => {
     edges: [{ id: "link", source: "p1", target: "calc", label: "DERIVED_FROM" }],
   }}));
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await page.getByRole("button", { name: "grasp", exact: true }).click();
   const panel = page.getByRole("region", { name: "Point evidence" });
   await expect(panel).toBeVisible();

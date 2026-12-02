@@ -2,9 +2,6 @@ import { expect, test } from "@playwright/test";
 
 test("switch arm and sequence in the workspace while keeping the attachment and job history", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await expect(page.getByText("What would you like to do today?")).toBeVisible();
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
   await expect(page.getByRole("region", { name: "Workspace" })).toContainText("housing.step");

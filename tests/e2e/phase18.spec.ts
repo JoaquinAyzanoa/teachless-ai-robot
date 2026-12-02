@@ -33,9 +33,6 @@ test("the approved review exposes the JSON and the localized evidence separately
   }));
 
   await page.goto("/");
-  await page.getByLabel("Robot arm").selectOption("arm-a");
-  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
-  await page.getByRole("button", { name: "Open workspace" }).click();
   await expect(page.getByRole("link", { name: "Download program JSON" })).toHaveCount(0);
   await page.getByRole("button", { name: "Approve program" }).click();
   await expect.poll(() => decision).toBe(true);
