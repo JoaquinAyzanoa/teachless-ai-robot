@@ -1,0 +1,114 @@
+import { useRef, useState } from "react";
+import type { BaseEvent } from "@ag-ui/core";
+import { command, request, type Attachment, type SessionEvent } from "../api/session";
+import type { Copy } from "../i18n/text";
+import { custom } from "../state/sessionReducer";
+import { ReviewCard, type Review } from "./ReviewCard";
+
+function jobInfo(events: SessionEvent[]) {
+  const jobs = new Map<string, BaseEvent>();
+  for (const { event } of events) {
+    const id = (event.metadata as { jobId?: unknown } | undefined)?.jobId;
+    if (typeof id !== "string") continue;
+    if (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
+      jobs.set(id, event);
+    }
+  }
+  return jobs;
+}
+
+export function ChatPanel({ copy, session, events, revision, attachment }: {
+  copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
+}) {
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const pendingCommand = useRef<{ key: string; id: string } | null>(null);
+  const reviews = new Map<string, Review>();
+  for (const { event } of events) {
+    const requested = custom(event, "review.requested") as Review | null;
+    const decided = custom(event, "review.decided");
+    if (requested) reviews.set(requested.review_id, { ...requested });
+    if (decided && reviews.has(decided.review_id)) {
+      reviews.get(decided.review_id)!.decision = decided.decision;
+    }
+  }
+  const jobs = jobInfo(events);
+
+  async function invoke(kind: string, payload: object) {
+    setError(null);
+    try {
+      await command(session, kind, payload, revision);
+    } catch {
+      setError(copy.actionError);
+    }
+  }
+
+  async function send() {
+    if (!draft.trim() || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const payload = { message: draft.trim(), artifact_id: attachment?.artifact_id };
+      const key = JSON.stringify([payload, revision]);
+      if (pendingCommand.current?.key !== key) {
+        pendingCommand.current = { key, id: crypto.randomUUID() };
+      }
+      await command(session, "chat", payload, revision, pendingCommand.current.id);
+      pendingCommand.current = null;
+      setDraft("");
+    } catch {
+      setError(copy.actionError);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function upload(file?: File) {
+    if (!file) return;
+    setError(null);
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      await request(`/sessions/${session}/uploads`, { method: "POST", body: form });
+    } catch {
+      setError(copy.uploadError);
+    }
+  }
+
+  return <section className="panel chat" aria-label={copy.chat}>
+    <h2>{copy.chat}</h2>
+    <div className="messages" role="log">
+      <p className="message">{copy.welcome}</p>
+      {events.map(({ seq, event }) => {
+        const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
+        const tool = custom(event, "tool.status"), progress = custom(event, "job.progress");
+        if (user || response) return <p className={`message ${user ? "user" : ""}`} key={seq}>{(user ?? response).text}</p>;
+        if (tool || progress) return <p className="progress" key={seq}>{tool ? `${copy.operation} · ${tool.name}` : progress.message}</p>;
+        return null;
+      })}
+      {[...reviews.values()].map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}
+        decide={async (review, decision, comment) => {
+          await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
+            decision, comment: comment || null }, review.revision_id);
+        }} />)}
+      {[...jobs].map(([jobId, event]) => <div className="job" key={jobId}>
+        {event.type === "RUN_STARTED" && <><span>{copy.working}</span><button onClick={() => void invoke("cancel", { job_id: jobId })}>{copy.cancel}</button></>}
+        {event.type === "RUN_FINISHED" && <span>{copy.complete}</span>}
+        {event.type === "RUN_ERROR" && <><span>{(event as BaseEvent & { code?: string }).code === "cancelled" ? copy.cancelled : copy.failure}</span>
+          {(event as BaseEvent & { code?: string }).code === "failed" && <button onClick={() => void invoke("retry", { job_id: jobId })}>{copy.retry}</button>}</>}
+      </div>)}
+    </div>
+    <form className="compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <textarea aria-label={copy.placeholder} placeholder={copy.placeholder} value={draft} onChange={(event) => setDraft(event.target.value)} />
+      {attachment && <span>{copy.attachment} · {attachment.filename}</span>}
+      <div className="actions">
+        <label className="fileButton">{copy.attach}
+          <input type="file" accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => void upload(event.target.files?.[0])} />
+        </label>
+        <button className="primary" type="submit" disabled={!draft.trim() || sending}>{copy.send}</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </section>;
+}

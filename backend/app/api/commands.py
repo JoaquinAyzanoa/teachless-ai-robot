@@ -1,0 +1,91 @@
+import json
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import Field
+
+from backend.app.api.catalog import service_jobs
+from backend.app.domain.geometry import Contract, Identifier
+from backend.app.storage.jobs import Conflict, encode
+
+router = APIRouter(prefix="/api/v1/sessions")
+
+
+class Command(Contract):
+    command_id: Identifier
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale"]
+    payload: dict
+    revision_id: Identifier | None = None
+
+
+class Chat(Contract):
+    message: str = Field(min_length=1, max_length=12000)
+    artifact_id: Identifier | None = None
+
+
+class TargetJob(Contract):
+    job_id: Identifier
+
+
+class Review(Contract):
+    review_id: Identifier
+    revision_id: Identifier
+    decision: Literal["accept", "reject", "comment"]
+    comment: str | None = Field(None, max_length=4000)
+
+
+class Locale(Contract):
+    locale: Literal["en", "de"]
+
+
+class StatusProbe(Contract):
+    seconds: Annotated[float, Field(ge=0, le=30)] = 1
+
+
+@router.post("/{session_id}/commands", status_code=202)
+def command(session_id: str, value: Command):
+    jobs = service_jobs()
+    try:
+        match value.kind:
+            case "cancel":
+                target = TargetJob.model_validate(value.payload)
+                return {"state": jobs.cancel(session_id, target.job_id)}
+            case "retry":
+                target = TargetJob.model_validate(value.payload)
+                return {"state": jobs.retry(session_id, target.job_id)}
+            case "review":
+                review = Review.model_validate(value.payload)
+                if value.revision_id != review.revision_id:
+                    raise ValueError("Review and command revisions differ")
+                return {"active_revision": jobs.decide(
+                    session_id, review.review_id, review.revision_id, review.decision,
+                    review.comment,
+                )}
+            case "locale":
+                locale = Locale.model_validate(value.payload).locale
+                with jobs.db.transaction() as conn:
+                    context = json.loads(jobs.session_row(conn, session_id)["context_json"])
+                    context["locale"] = locale
+                    conn.execute("UPDATE sessions SET context_json=? WHERE id=?",
+                                 (encode(context), session_id))
+                return {"locale": locale}
+            case "chat":
+                chat = Chat.model_validate(value.payload)
+                if not chat.message.strip():
+                    raise ValueError("Enter a message")
+                if chat.artifact_id:
+                    jobs.artifact(session_id, chat.artifact_id)
+                payload = chat.model_dump()
+            case "status_probe":
+                payload = StatusProbe.model_validate(value.payload).model_dump()
+        return {"job_id": jobs.submit(
+            session_id, value.command_id, value.kind, payload, value.revision_id,
+        )}
+    except Conflict as error:
+        with jobs.db.connect() as conn:
+            revision = jobs.session_row(conn, session_id)["active_revision"]
+        raise HTTPException(409, {"message": str(error), "active_revision": revision}) from error
+    except KeyError as error:
+        raise HTTPException(404, "Session, job, review or artifact not found") from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
