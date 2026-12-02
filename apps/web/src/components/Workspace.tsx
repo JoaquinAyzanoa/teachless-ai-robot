@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { artifactUrl, command, type Attachment, type Locale, type SessionEvent } from "../api/session";
-import { dimensionLabel } from "../i18n/labels";
+import { dimensionLabel, validationInterruption } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings, unattendedDrawings } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
@@ -132,6 +132,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   const currentRun = [...validation.runs].reverse().find(({ batch }) => batch.program_revision === program?.revision_id);
   const run = selectedBatch ? validation.byId.get(selectedBatch) : currentRun;
   const isCurrentRun = run !== undefined && run === currentRun;
+  const interruptedValidation = program && validationInterruption(latestJobEvent(events, "validate_batch", program.artifact_id), copy);
   const oldLayout = !!(cellVersion && run?.batch.cell_version && run.batch.cell_version !== cellVersion);
   const scenariosVisible = !!selectedBatch || (showScenarios && !!program);
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
@@ -213,7 +214,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
         </select>
       </label>}
       <ScenarioGrid key={run?.batch.batch_id ?? program?.revision_id} copy={copy} locale={locale} session={session}
-        run={run} progress={simulationProgress} historical={!!run && !isCurrentRun}
+        run={run} progress={simulationProgress} interruption={interruptedValidation} historical={!!run && !isCurrentRun}
         canRevalidate={isCurrentRun && oldLayout} canCorrect={isCurrentRun && !oldLayout}
         onRerun={() => { setShowScenarios(true); inspectSimulation(); }}
         decision={run && validation.latestDecision.get(run.batch.batch_id)} events={events} />

@@ -1,6 +1,6 @@
 import type { BaseEvent } from "@ag-ui/core";
 import type { SessionEvent } from "../api/session";
-import { displayExplanation, geometryReason, operationError, scenarioLabel, simulationReason } from "../i18n/labels";
+import { displayExplanation, geometryReason, operationError, scenarioLabel, simulationReason, validationInterruption } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings } from "./sessionReducer";
 
@@ -228,7 +228,9 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       state.state = event.type === "RUN_FINISHED" ? "completed"
         : code === "cancelled" || code === "superseded" ? code : "failed";
       state.ended = event.timestamp;
-      if (state.state === "failed" && message) {
+      if (state.operation === "validate_batch") {
+        state.error = validationInterruption({ type: event.type, code, message }, copy);
+      } else if (state.state === "failed" && message) {
         // Earlier CAD jobs published clarification questions as RUN_ERROR messages.
         if (state.operation === "edit_parameter" && message.includes("?")) {
           state.followUp = displayExplanation(message);

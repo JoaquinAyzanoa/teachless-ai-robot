@@ -4,6 +4,7 @@ import { scenarioLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { diagnosticSummary, proposalDescription, proposalSource, type Correction, type Result,
   type SimulationProgress, type ValidationRun } from "./validation";
+import { ValidationOutcome } from "./ValidationOutcome";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 
@@ -27,8 +28,10 @@ export function OriginalPlayback({ result, session, copy, locale }: {
   </section>;
 }
 
-export function ScenarioGrid({ run, session, copy, locale, progress, historical, canCorrect, canRevalidate, decision, events, onRerun }: {
+export function ScenarioGrid({ run, session, copy, locale, progress, interruption, historical,
+  canCorrect, canRevalidate, decision, events, onRerun }: {
   run?: ValidationRun; session: string; copy: Copy; locale: string; progress?: SimulationProgress;
+  interruption?: string;
   historical: boolean; canCorrect: boolean; canRevalidate: boolean; decision?: Correction; events: SessionEvent[];
   onRerun: () => void;
 }) {
@@ -61,7 +64,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
     finally { setBusy(false); }
   }
   return <section className="simulation-grid" aria-label={copy.scenarios}>
-    <strong>{copy.scenarios} · {passed}/8</strong>
+    <strong>{!batch && interruption ? copy.validationInterrupted : `${copy.scenarios} · ${passed}/8`}</strong>
     {run && <div className="original-simulation-summary">
       {historical && <span>{copy.historicalRun} · {run.number}</span>}
       <span>{run.height == null ? copy.standardTransfer : `${copy.transferHeight} · ${run.height} mm`}</span>
@@ -70,7 +73,9 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
     {canRevalidate && <div><button className="primary" disabled={pending} onClick={() => void correct("revalidate")}>
       {pending ? copy.working : copy.revalidateCell}
     </button></div>}
-    <div className="scenario-cards">
+    {batch && <ValidationOutcome batch={batch} copy={copy} locale={locale} showRecovery={!canRevalidate} />}
+    {!batch && interruption && <p role="status">{interruption}</p>}
+    {(batch || !interruption) && <div className="scenario-cards">
       {ids.map((id) => {
         const card = results.find((r) => r.scenario_id === id);
         return <button type="button" className="scenario-card" key={id} disabled={!card}
@@ -83,7 +88,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
             : card ? copy.complete : copy.working}</span>
         </button>;
       })}
-    </div>
+    </div>}
     {detail && <div>
       <p><strong>{scenarioLabel(detail.scenario_id, copy)}</strong></p>
       {detail.diagnostic && <p>{diagnosticSummary(detail.diagnostic, copy, locale)}</p>}
@@ -105,7 +110,6 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
         <button onClick={() => void correct("comment")} disabled={pending || !comment.trim()}>{copy.comment}</button>
       </div>
     </section>}
-    {batch && !batch.proposal && canCorrect && passed < 8 && <p role="status">{copy.noSimulationCorrection}</p>}
     {(error || jobFailed) && <span role="alert">{copy.actionError}</span>}
   </section>;
 }

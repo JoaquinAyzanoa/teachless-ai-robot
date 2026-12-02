@@ -244,6 +244,11 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .validation-activity header { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .validation-activity header span, .validation-activity p { color: var(--secondary); font-size: .8rem; }
 .validation-activity p { margin: 0; }
+.validation-outcome { display: grid; gap: 6px; border-inline-start: 2px solid #d5ab60;
+  padding: 5px 0 5px 10px; font-size: .85rem; }
+.validation-outcome strong { color: #825416; }
+.validation-outcome p { margin: 0; }
+.validation-outcome ul { display: grid; gap: 4px; padding-inline-start: 16px; margin: 0; }
 .validation-links { display: grid; justify-items: start; align-items: start; gap: 5px; }
 .validation-links details { width: 100%; }
 .validation-links summary { width: fit-content; color: #2b527f; cursor: pointer; font-size: .8rem; }

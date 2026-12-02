@@ -52,11 +52,21 @@ const simulationReasons: Record<string, keyof Copy> = {
   "part did not center": "partNotCentered",
   "part overhangs receiving tray": "receivingOverhang",
   "point outside cell workspace": "workspaceLimit", "joint limit exceeded": "jointLimit",
+  "no feasible inverse-kinematics solution": "validationPoseUnverified",
+  "tcp pose did not converge within tolerance": "validationPoseUnverified",
+  "linear motion has a discontinuous ik branch": "validationPoseUnverified",
 };
 
 export function simulationReason(reason: string, copy: Copy) {
   if (reason.startsWith("No clearance-checked path")) return copy.noClearPath;
-  return copy[simulationReasons[reason] ?? "simulationIssue"];
+  return copy[simulationReasons[reason.toLowerCase()] ?? "simulationIssue"];
+}
+
+export function validationInterruption(event: { type: string; code?: string; message?: string } | undefined, copy: Copy) {
+  if (event?.type !== "RUN_ERROR") return undefined;
+  if (event.code === "cancelled") return copy.validationCancelled;
+  if (event.code === "superseded" || event.message === "Candidate geometry revision is stale") return copy.validationSuperseded;
+  return event.message === "Worker stopped" ? copy.validationWorkerStopped : copy.validationTechnicalFailure;
 }
 
 const ruleReasons: Record<string, keyof Copy> = {

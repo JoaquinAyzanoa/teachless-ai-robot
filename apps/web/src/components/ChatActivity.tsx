@@ -138,6 +138,7 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
   const capacityBlocked = state === "completed" && activity.capacityBlocked;
   const cadBlocked = state === "completed" ? activity.cadBlocked : undefined;
   const stateText = state === "completed" && activity.awaitingClarification ? copy.awaitingClarification
+    : state === "failed" && activity.operation === "validate_batch" ? copy.validationInterrupted
     : capacityBlocked || cadBlocked ? copy.needsAdjustment : traceStatus(state, copy);
   const verified = state === "completed" && !open
     ? [...steps].reverse().find((step) => step.kind === "check" && step.outcome === "completed" && step.detail?.length)

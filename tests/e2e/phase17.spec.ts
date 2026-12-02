@@ -35,7 +35,7 @@ test("failures show an X and the correction targets the current batch", async ({
   await expect(grid.getByText("Scenario validation · 1/8")).toBeVisible();
   await expect(grid.getByRole("button", { name: /Pickup position/ })).toHaveCount(8);
   await expect(grid.getByRole("button", { name: /Pickup position A · \+8°/ })).toContainText("×");
-  await expect(grid.getByText(/Transfer part · Collision · Part \/ Pickup tray/)).toBeVisible();
+  await expect(grid.getByRole("button", { name: /Pickup position A · \+8°/ })).toContainText("Transfer part · Collision · Part / Pickup tray");
   await grid.getByRole("button", { name: /Pickup position A · −8°/ }).click();
   await expect(grid.getByText("Rotation after closing · 0.02°")).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
@@ -82,7 +82,7 @@ test("the conversation reconstructs each validation and decision, and opens an e
   const second = chat.getByRole("article", { name: "Validation run 2" });
   await expect(second.getByText("Transfer height · 250 mm")).toBeVisible();
   await second.getByText("Scenario results").click();
-  await expect(second.getByText(/Release part .*Support post \/ Part .*12\.01 mm/)).toBeVisible();
+  await expect(second.locator("details").getByText(/Release part .*Support post \/ Part .*12\.01 mm/)).toBeVisible();
   await second.getByRole("button", { name: "View scenarios" }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Historical run · 2")).toBeVisible();
@@ -123,10 +123,70 @@ test("a failed pickup offers a grip correction in the conversation and workspace
   await expect(chat.getByText(/Source · Demo validation/)).toBeVisible();
   await chat.getByRole("button", { name: "View scenarios" }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
-  await expect(grid.getByText(/Close gripper · The jaws closed without centering/)).toBeVisible();
+  await expect(grid.getByRole("button", { name: /Pickup position A · −8°/ })).toContainText("Close gripper · The jaws closed without centering");
   await expect(grid.getByText(/Lower the jaws by 4 mm/)).toBeVisible();
   await expect(grid.getByText("Source · Demo validation", { exact: true })).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
     payload: { artifact_id: "batch-json", decision: "accept" } });
+});
+
+test("the final validation explains measured failures, uncertain results and a stopped worker", async ({ page }) => {
+  const cases = ["A", "B"].flatMap((side) => ["m8", "m4", "p4", "p8"].map((turn) => `${side}-base-${turn}`));
+  const metadata = { jobId: "validation-job", attempt: 1 };
+  let state: "blocked" | "inconclusive" | "interrupted" = "blocked";
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    const results = cases.map((id) => {
+      const base = { scenario_id: id, trajectory: "recorded", status: "passed" };
+      if (state === "inconclusive") return id === cases[0] ? { ...base, status: "inconclusive",
+        diagnostic: { reason: "sampling budget exhausted", step: "transfer", time: 3 } } : base;
+      if (id.endsWith("m8")) return { ...base, status: "failed", diagnostic: {
+        reason: "collision", step: "lower", time: 2, required_mm: -1,
+        distance_mm: id.startsWith("A") ? -1.51 : -1.49,
+        geometries: ["robot/gripper/right_pad1", "piece_body"],
+      } };
+      if (id.endsWith("p8")) return { ...base, status: "failed", diagnostic: {
+        reason: "grasp contact missing", step: "close", time: 5,
+      } };
+      return base;
+    });
+    const events = [
+      { type: "CUSTOM", name: "candidate.ready", value: { artifact_id: "program", revision_id: "c1",
+        geometry_revision: "v1", points: [] } },
+      { type: "CUSTOM", name: "job.queued", value: { operation: "validate_batch", artifact_id: "program" }, metadata },
+      { type: "RUN_STARTED", metadata },
+      ...(state === "interrupted" ? [{ type: "RUN_ERROR", code: "failed", message: "Worker stopped", metadata }] : [
+        { type: "CUSTOM", name: "simulation.completed", metadata, value: {
+          batch_id: "batch", artifact_id: "batch-json", program_revision: "c1", geometry_revision: "v1",
+          scenario_ids: cases, grip_profile: "gradual", results, proposal: null,
+        } }, { type: "RUN_FINISHED", metadata },
+      ]),
+    ];
+    await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: events.length,
+      events: events.map((event, index) => ({ seq: index + 1, event })) } });
+  });
+  await page.route(/\/events\?/, (route) => route.fulfill({ status: 204 }));
+  await page.goto("/");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.getByText("Validation completed. Program blocked.")).toBeVisible();
+  await expect(chat.getByText(/2 scenarios · Lower to grasp .*Largest measured overlap 1\.51 mm \(limit 1 mm\)/)).toBeVisible();
+  await expect(chat.getByText(/2 scenarios · Close gripper · The jaws did not establish reliable contact/)).toBeVisible();
+  await expect(chat.getByText(/Gradual grip was tested\. The cell has no further procedure/)).toBeVisible();
+  await chat.getByRole("button", { name: "View scenarios" }).click();
+  const grid = page.getByRole("region", { name: "Scenario validation" });
+  await expect(grid.getByText("Validation completed. Program blocked.")).toBeVisible();
+
+  state = "inconclusive";
+  await page.reload();
+  await expect(chat.getByText("Validation inconclusive.")).toBeVisible();
+  await expect(chat.getByText(/1 scenario · Transfer part · Simulation sampling limit reached/)).toBeVisible();
+  await expect(chat.getByText("Validation completed. Program blocked.")).toHaveCount(0);
+
+  state = "interrupted";
+  await page.reload();
+  await expect(chat.getByText("The simulation worker stopped before publishing a result.")).toBeVisible();
+  await expect(chat.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Scenario validation", exact: true }).click();
+  await expect(grid.getByText("The simulation worker stopped before publishing a result.")).toBeVisible();
 });

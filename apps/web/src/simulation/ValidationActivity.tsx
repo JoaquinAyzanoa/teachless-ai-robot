@@ -1,6 +1,7 @@
 import type { Copy } from "../i18n/text";
 import { scenarioLabel } from "../i18n/labels";
 import { diagnosticSummary, proposalDescription, proposalSource, type ValidationDecision, type ValidationRun } from "./validation";
+import { ValidationOutcome } from "./ValidationOutcome";
 
 export function ValidationActivity({ run, copy, locale, inspect }: {
   run: ValidationRun; copy: Copy; locale: string; inspect: () => void;
@@ -12,9 +13,9 @@ export function ValidationActivity({ run, copy, locale, inspect }: {
     <header><strong>{title}</strong><span>{passed}/8 {copy.passed.toLocaleLowerCase(locale)}</span></header>
     <p>{height == null ? copy.standardTransfer : `${copy.transferHeight} · ${height} mm`}</p>
     {batch.grip_profile === "gradual" && <p>{copy.gradualGrip}</p>}
-    {batch.proposal ? <p>{[copy.proposedCorrection, proposalDescription(batch.proposal, copy),
-      proposalSource(batch.proposal, copy)].filter(Boolean).join(" · ")}</p>
-      : passed < 8 && <p>{copy.noSimulationCorrection}</p>}
+    <ValidationOutcome batch={batch} copy={copy} locale={locale} />
+    {batch.proposal && <p>{[copy.proposedCorrection, proposalDescription(batch.proposal, copy),
+      proposalSource(batch.proposal, copy)].filter(Boolean).join(" · ")}</p>}
     <div className="validation-links">
       <button className="activity-action" type="button" onClick={inspect}>{copy.viewScenarios}</button>
       <details>
