@@ -35,6 +35,7 @@ export type Faces = [unknown, unknown];
 export type WidthMm = number;
 export type Pairs = GraspPair[];
 export type SupportFaces = string[];
+export type GripProfile = "standard" | "gradual";
 export type GripperControl = ("bilateral-contact" | "self-centering-contact") | null;
 export type Id3 = string;
 export type LengthUnit = "mm";
@@ -72,6 +73,7 @@ export interface ProgramV1 {
   cell_version: CellVersion;
   geometry_revision: GeometryRevision;
   grasp_supports?: GraspSupports;
+  grip_profile?: GripProfile;
   gripper_control?: GripperControl;
   id: Id3;
   length_unit?: LengthUnit;

@@ -1,6 +1,6 @@
 import type { Copy } from "../i18n/text";
 import { scenarioLabel } from "../i18n/labels";
-import { diagnosticSummary, type ValidationDecision, type ValidationRun } from "./validation";
+import { diagnosticSummary, proposalDescription, type ValidationDecision, type ValidationRun } from "./validation";
 
 export function ValidationActivity({ run, copy, locale, inspect }: {
   run: ValidationRun; copy: Copy; locale: string; inspect: () => void;
@@ -11,7 +11,9 @@ export function ValidationActivity({ run, copy, locale, inspect }: {
   return <article className="chat-activity validation-activity" aria-label={title}>
     <header><strong>{title}</strong><span>{passed}/8 {copy.passed.toLocaleLowerCase(locale)}</span></header>
     <p>{height == null ? copy.standardTransfer : `${copy.transferHeight} · ${height} mm`}</p>
-    {batch.proposal && <p>{copy.proposedCorrection} · {batch.proposal.transfer_height_mm} mm</p>}
+    {batch.grip_profile === "gradual" && <p>{copy.gradualGrip}</p>}
+    {batch.proposal ? <p>{copy.proposedCorrection} · {proposalDescription(batch.proposal, copy)}</p>
+      : passed < 8 && <p>{copy.noSimulationCorrection}</p>}
     <div className="validation-links">
       <button className="activity-action" type="button" onClick={inspect}>{copy.viewScenarios}</button>
       <details>
@@ -33,6 +35,7 @@ export function correctionMessage({ run, correction }: ValidationDecision, copy:
     comment: copy.correctionCommented, revalidate: copy.revalidationRequested };
   const height = correction.transfer_height_mm;
   return [`${copy.validationRun} ${run.number}`, labels[correction.decision],
-    correction.decision !== "revalidate" && height != null ? `${height} mm` : undefined,
+    correction.grip_profile === "gradual" ? copy.gradualGrip
+      : correction.decision !== "revalidate" && height != null ? `${height} mm` : undefined,
     correction.comment].filter(Boolean).join(" · ");
 }

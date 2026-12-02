@@ -46,13 +46,15 @@ def calculation(key, data):
                 edges.extend([(point_key, "CHECKED_BY", check_key), (check_key, "GOVERNED_BY", policy_key),
                               (check_key, "CHECKS_GEOMETRY", geometry_key)])
     if correction := data.get("correction"):
-        correction_key = f"decision:{session_id}:{revision}:transfer"
+        grip = correction.get("grip_profile") == "gradual"
+        correction_key = f"decision:{session_id}:{revision}:{'grip' if grip else 'transfer'}"
         batch_key = f"batch:{session_id}:{correction['batch_id']}"
         nodes.extend([
             (correction_key, "Decision", {
-                "label": "Updated cell selected" if correction.get("decision") == "revalidate" else "Transfer correction approved",
+                "label": ("Grip correction approved" if grip else "Updated cell selected"
+                          if correction.get("decision") == "revalidate" else "Transfer correction approved"),
                 "reason": correction.get("reason"),
-                "value_mm": correction.get("transfer_height_mm"), "revision": revision,
+                "value_mm": correction.get("grip_depth_mm" if grip else "transfer_height_mm"), "revision": revision,
             }),
             (batch_key, "SimulationBatch", {
                 "label": correction["batch_id"], "artifact_id": correction.get("artifact_id"),

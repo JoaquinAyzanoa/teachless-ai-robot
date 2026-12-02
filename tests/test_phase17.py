@@ -1,7 +1,14 @@
+import asyncio
+import json
+
 import mujoco
 import pytest
+from fastapi.testclient import TestClient
 
+from backend.app.api.catalog import service_jobs
+from backend.app.api.main import app
 from backend.app.infra.settings import ROOT
+from backend.app.storage.artifacts import ArtifactStore
 from backend.app.tools.cell import robot_policy, scenarios
 from backend.app.tools.robotics.clearance import Clearance, signed_distance_mm
 from backend.app.tools.robotics.frames import fit_support, transform_points
@@ -10,7 +17,9 @@ from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.scenario import IntervalClearance, run_scenario
 from backend.app.tools.robotics.scene import model_for
 from backend.app.workflows.compile_candidate import candidate
+from backend.app.workflows.publish import publish
 from backend.app.workflows.reference_playback import reference_rules
+from backend.app.workflows.validate_batch import apply_correction, load_program, validate_batch
 from test_grasp_binding import box_mesh
 
 
@@ -109,3 +118,57 @@ def test_short_variant_clears_the_receiving_tray_but_cannot_span_the_legacy_post
     first, second = initial_targets
     assert first[0] == pytest.approx(second[0])
     assert first[1].as_quat() == pytest.approx(second[1].as_quat())
+
+
+def test_saved_failed_closure_offers_an_adjustment_and_rechecks_all_eight(tmp_path, monkeypatch):
+    if not (ROOT / "data/menagerie/revision").exists():
+        pytest.skip("Run scripts/setup-models")
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    jobs = service_jobs()
+    store = ArtifactStore(tmp_path)
+    session = jobs.create_session(revision="v1")
+    program, _, _ = candidate("set", "v1", reference_rules(),
+                              {"part.length": 100, "part.width": 60, "part.height": 16})
+    model = model_for(program.part_size_mm)
+    results = [run_scenario(program, model, case)[1] for case in scenarios()]
+    assert all(row["status"] == "failed" and row["diagnostic"]["step"] == "close" for row in results)
+
+    path = tmp_path / "program.json"
+    path.write_text(program.model_dump_json(exclude={"grip_profile"}))
+    artifact = store.seal(path, program.revision, "program_candidate")
+    report = {"program_id": artifact.id, "program_revision": program.revision,
+              "geometry_revision": "v1", "batch_id": "saved-batch", "cell_version": program.cell_version,
+              "results": results, "proposal": None}
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+    batch = store.seal(path, program.revision, "simulation_batch")
+    with jobs.db.transaction() as conn:
+        jobs.insert_artifact(conn, session, artifact)
+        jobs.insert_artifact(conn, session, batch)
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "candidate.ready", "value": {
+            "artifact_id": artifact.id, "revision_id": program.revision, "geometry_revision": "v1", "points": [],
+        }})
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "simulation.completed",
+                                   "value": {**report, "artifact_id": batch.id}})
+    client = TestClient(app)
+    url = f"/api/v1/sessions/{session}"
+    proposal = client.get(url).json()["events"][-1]["event"]["value"]["proposal"]
+    assert proposal["grip_profile"] == "gradual"
+    response = client.post(f"{url}/commands", json={"kind": "correct_simulation", "command_id": "adjust",
+                           "revision_id": "v1", "payload": {"artifact_id": batch.id, "decision": "accept"}})
+    assert response.status_code == 202
+    correction = jobs.claim()
+    assert publish(jobs, correction, apply_correction(jobs, store, correction)) == "completed"
+    validation = jobs.claim()
+    assert validation.operation == "validate_batch"
+    revised = load_program(jobs, store, session, validation.payload["artifact_id"])
+    assert revised.grip_profile == "gradual"
+    assert revised.transfer_height_mm == program.transfer_height_mm
+    assert revised.actions == program.actions
+    publication = asyncio.run(validate_batch(jobs, store, validation))
+    rerun = publication.events[0]["value"]
+    assert len(rerun["results"]) == 8
+    assert all(row["status"] == "passed" for row in rerun["results"]), rerun["results"]
+    assert rerun["proposal"] is None
+    assert publish(jobs, validation, publication) == "completed"
+    assert jobs.claim().operation == "prepare_release"

@@ -8,6 +8,7 @@ from pydantic import Field
 
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
+from backend.app.domain.simulation import suggest_grip_correction
 from backend.app.tools.cell import CURRENT_CELL_VERSION, scenarios
 from backend.app.tools.geometry import approved_variant_mesh
 from backend.app.tools.robotics.capability import capability_evidence
@@ -83,10 +84,13 @@ async def validate_batch(jobs, store, job):
         "batch_id": batch_id, "program_revision": program.revision, "program_id": program_id,
         "cell_version": program.cell_version, "cell_digest": cell_digest(program.cell_version),
         "transfer_height_mm": program.transfer_height_mm,
+        "grip_profile": program.grip_profile,
         "geometry_revision": program.geometry_revision,
         "profile_id": program.profile_id, "scenario_ids": scenario_ids,
         "results": rows, "proposal": correction,
     }
+    if program.scenario_input == "fixed-pickup":
+        report["proposal"] = suggest_grip_correction(report) or correction
     path = directory / "simulation-batch.json"
     path.write_text(json.dumps(report, allow_nan=False))
     artifact = store.seal(path, program.revision, "simulation_batch")
@@ -103,6 +107,8 @@ def apply_correction(jobs, store, job):
     old = json.loads(store.path(artifact["path"]).read_bytes())
     program = load_program(jobs, store, job.session_id, old["program_id"])
     proposal = old.get("proposal")
+    if not proposal and "grip_profile" not in old and program.scenario_input == "fixed-pickup":
+        proposal = suggest_grip_correction(old)
     revalidate = action.decision == "revalidate"
     if program.geometry_revision != job.source_revision or (not revalidate and not proposal):
         raise ValueError("There is no correction for this geometry and batch")
@@ -129,20 +135,20 @@ def apply_correction(jobs, store, job):
     decision = {"type": "CUSTOM", "name": "simulation.correction", "value": {
         "batch_id": old["batch_id"], "decision": action.decision, "comment": action.comment,
         "transfer_height_mm": proposal.get("transfer_height_mm") if proposal and not revalidate else None,
+        "grip_profile": proposal.get("grip_profile") if proposal and not revalidate else None,
     }}
     if action.decision == "comment" and not action.comment.strip():
         raise ValueError("Enter a correction comment")
     if action.decision in {"comment", "reject"}:
         return Publication(events=(decision,))
-    placement = {
-        "cell_version": CURRENT_CELL_VERSION, "scenario_input": "fixed-pickup",
-        "gripper_control": "self-centering-contact",
-    } if revalidate else {
-        "transfer_height_mm": proposal["transfer_height_mm"],
-    }
-    revised = program.model_copy(update={
-        "revision": f"candidate-{uuid4().hex}", **placement,
-    })
+    if revalidate:
+        changes = {"cell_version": CURRENT_CELL_VERSION, "scenario_input": "fixed-pickup",
+                   "gripper_control": "self-centering-contact"}
+    elif proposal.get("grip_profile"):
+        changes = {"grip_profile": proposal["grip_profile"]}
+    else:
+        changes = {"transfer_height_mm": proposal["transfer_height_mm"]}
+    revised = ProgramV1.model_validate({**program.model_dump(), **changes, "revision": f"candidate-{uuid4().hex}"})
     pending = []
     checks = {}
     if revalidate:
@@ -157,6 +163,8 @@ def apply_correction(jobs, store, job):
         path.write_text(revised.model_dump_json())
         file = store.seal(path, revised.revision, "program_candidate")
     evidence = []
+    affected = ({"grasp", "tray_approach", "seat", "seat_approach"} if changes.get("grip_profile")
+                else {"seat_approach", "seat", "safe"})
     for row in calculations:
         calculation = json.loads(row["payload_json"])
         calculation["candidate_revision"] = revised.revision
@@ -165,7 +173,7 @@ def apply_correction(jobs, store, job):
         if revalidate:
             calculation["cell_version"] = revised.cell_version
             calculation["capability_checks"] = checks.get(point, [])
-        if revalidate or point in {"seat_approach", "seat", "safe"}:
+        if revalidate or point in affected:
             calculation["correction"] = {
                 **decision["value"], **({"reason": "Recheck the fixed pickup and contact centering"} if revalidate else proposal),
                 "artifact_id": artifact["id"],

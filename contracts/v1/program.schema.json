@@ -360,6 +360,15 @@
       "default": null,
       "title": "Grasp Supports"
     },
+    "grip_profile": {
+      "default": "standard",
+      "enum": [
+        "standard",
+        "gradual"
+      ],
+      "title": "Grip Profile",
+      "type": "string"
+    },
     "gripper_control": {
       "anyOf": [
         {

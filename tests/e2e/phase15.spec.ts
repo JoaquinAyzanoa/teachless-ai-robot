@@ -24,6 +24,7 @@ test("a point opens its versioned evidence graph", async ({ page }) => {
   await page.getByRole("button", { name: "Grasp point", exact: true }).click();
   const panel = page.getByRole("region", { name: "Point evidence" });
   await expect(panel).toBeVisible();
+  expect((await panel.locator(".graph-canvas").boundingBox())?.height).toBeLessThanOrEqual(300);
   await expect(panel.getByText("Grasp point", { exact: true })).toHaveCount(2);
   await expect(panel.getByText("variant-66a8245d")).toHaveCount(0);
   await panel.getByLabel("Graph node").selectOption("length");

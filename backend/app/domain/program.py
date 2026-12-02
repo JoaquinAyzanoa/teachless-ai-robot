@@ -6,6 +6,8 @@ from backend.app.domain.geometry import Contract, Identifier, Quaternion, Vector
 from backend.app.domain.grasp import SupportProposal
 from backend.app.domain.rules import Rule
 
+GRADUAL_GRIP_DEPTH_MM = 4
+
 
 class ProgramPoint(Contract):
     point_id: Identifier
@@ -54,6 +56,7 @@ class ProgramV1(Contract):
     transfer_height_mm: PositiveFloat | None = None
     grasp_supports: tuple[SupportProposal, ...] | None = None
     gripper_control: Literal["bilateral-contact", "self-centering-contact"] | None = None
+    grip_profile: Literal["standard", "gradual"] = "standard"
     points: tuple[ProgramPoint, ...]
     actions: tuple[Action, ...]
 
@@ -69,6 +72,8 @@ class ProgramV1(Contract):
                 raise ValueError("Move target is absent from the program")
         if (self.scenario_input == "fixed-pickup") != (self.gripper_control == "self-centering-contact"):
             raise ValueError("Fixed pickup requires the self-centering contact controller")
+        if self.grip_profile == "gradual" and self.scenario_input != "fixed-pickup":
+            raise ValueError("The gradual grip profile requires fixed pickup")
         return self
 
 

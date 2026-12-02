@@ -10,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from backend.app.api.catalog import service_jobs
+from backend.app.domain.simulation import suggest_grip_correction
 
 router = APIRouter(prefix="/api/v1/sessions")
 TYPES = {
@@ -20,8 +21,14 @@ TYPES = {
 
 
 def public_event(row):
+    payload = row["payload"]
+    if payload.get("name") == "simulation.completed":
+        batch = payload["value"]
+        if "grip_profile" not in batch and not batch.get("proposal"):
+            if proposal := suggest_grip_correction(batch):
+                payload = {**payload, "value": {**batch, "proposal": proposal}}
     return {
-        **row["payload"], "metadata": {"jobId": row["job_id"], "attempt": row["attempt"]},
+        **payload, "metadata": {"jobId": row["job_id"], "attempt": row["attempt"]},
     }
 
 

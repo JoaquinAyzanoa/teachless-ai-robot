@@ -39,7 +39,7 @@ def contact_model(model, data, piece_xyz, piece_rot):
     return spec.compile(), pads
 
 
-def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, policy, update, sample, abort):
+def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, policy, update, sample, abort, *, gradual=False):
     physics, pads = contact_model(model, data, piece_xyz, piece_rot)
     state = mujoco.MjData(physics)
     part = physics.geom("part").id
@@ -53,8 +53,11 @@ def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, polic
     stable_steps = 0
     last_sample = 0
     dt = physics.opt.timestep
-    hold_ticks = round(CONTACT_HOLD_S / dt)
-    for tick in range(1, round(CLOSE_TIMEOUT_S / dt) + 1):
+    # Give the part time to settle under bilateral contact before lifting it.
+    hold_ticks = round((.4 if gradual else CONTACT_HOLD_S) / dt)
+    close_timeout = 8.0 if gradual else CLOSE_TIMEOUT_S
+    increment = .001 if gradual else .0015
+    for tick in range(1, round(close_timeout / dt) + 1):
         if abort and abort():
             raise ValueError("Simulation cancelled")
         qpos[:] = start + travel * fraction
@@ -81,5 +84,5 @@ def center_until_contact(model, data, qpos, fingers, piece_xyz, piece_rot, polic
         if stable_steps >= hold_ticks:
             return
         if not bilateral:
-            fraction = min(1., fraction + .0015)
+            fraction = min(1., fraction + increment)
     raise ValueError("grasp contact missing")

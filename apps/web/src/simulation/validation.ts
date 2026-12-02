@@ -18,10 +18,16 @@ export type Result = {
   centering?: { initial_angle_deg: number; residual_angle_deg: number; lateral_offset_mm: number };
 };
 
+type Proposal = { reason: string } & (
+  { transfer_height_mm: number; grip_profile?: never } |
+  { grip_profile: "gradual"; grip_depth_mm: number; transfer_height_mm?: never }
+);
+
 export type Batch = {
   artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
   cell_version?: string; transfer_height_mm?: number | null; results: Result[]; scenario_ids?: string[];
-  proposal?: { transfer_height_mm: number; reason: string } | null;
+  grip_profile?: "standard" | "gradual";
+  proposal?: Proposal | null;
 };
 
 export type SimulationProgress = { finished: number; passed: number; scenario_ids?: string[] };
@@ -29,6 +35,7 @@ export type SimulationProgress = { finished: number; passed: number; scenario_id
 export type Correction = {
   batch_id: string; decision: "accept" | "reject" | "comment" | "revalidate";
   comment: string; transfer_height_mm?: number | null;
+  grip_profile?: "gradual" | null;
 };
 
 export type ValidationRun = { seq: number; number: number; batch: Batch; height?: number | null };
@@ -61,6 +68,12 @@ export function validationHistory(events: SessionEvent[]) {
     }
   }
   return { runs, bySeq, byId, decisions, latestDecision };
+}
+
+export function proposalDescription(proposal: Proposal, copy: Copy) {
+  return proposal.grip_profile === "gradual"
+    ? copy.adjustGrip.replace("{depth}", String(proposal.grip_depth_mm))
+    : `${copy.raiseTransfer} · ${proposal.transfer_height_mm} mm`;
 }
 
 export function diagnosticSummary(diagnostic: Diagnostic, copy: Copy, locale: string) {

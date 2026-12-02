@@ -95,3 +95,35 @@ test("the conversation reconstructs each validation and decision, and opens an e
   await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
     payload: { artifact_id: "artifact-4", decision: "revalidate" } });
 });
+
+test("a failed pickup offers a grip correction in the conversation and workspace", async ({ page }) => {
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: 2, events: [
+      { seq: 1, event: { type: "CUSTOM", name: "candidate.ready", value: {
+        artifact_id: "program", revision_id: "c1", geometry_revision: "v1", points: [],
+      }}},
+      { seq: 2, event: { type: "CUSTOM", name: "simulation.completed", value: {
+        batch_id: "failed-grip", artifact_id: "batch-json", program_revision: "c1", geometry_revision: "v1",
+        scenario_ids: ["A-base-m8"], results: [{ scenario_id: "A-base-m8", status: "failed", trajectory: "a",
+          diagnostic: { reason: "part did not center", step: "close", time: 5 } }],
+        proposal: { grip_profile: "gradual", grip_depth_mm: 4, reason: "Increase pad engagement" },
+      }}},
+    ] } });
+  });
+  let action: unknown;
+  await page.route("**/commands", (route) => {
+    action = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: { job_id: "rerun" } });
+  });
+  await page.goto("/");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.getByText(/Proposed correction · Lower the jaws by 4 mm/)).toBeVisible();
+  await chat.getByRole("button", { name: "View scenarios" }).click();
+  const grid = page.getByRole("region", { name: "Scenario validation" });
+  await expect(grid.getByText(/Close gripper · The jaws closed without centering/)).toBeVisible();
+  await expect(grid.getByText(/Lower the jaws by 4 mm/)).toBeVisible();
+  await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
+  await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
+    payload: { artifact_id: "batch-json", decision: "accept" } });
+});

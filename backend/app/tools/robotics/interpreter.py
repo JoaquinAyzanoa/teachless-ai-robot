@@ -242,7 +242,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                 if move.kind == "close_gripper" and fixed_pickup:
                     initial_tilt = degrees(piece_rot.magnitude())
                     center_until_contact(model, data, qpos, finger_joints, piece_xyz, piece_rot,
-                                         policy, update, record_closing, abort)
+                                         policy, update, record_closing, abort, gradual=program.grip_profile == "gradual")
                     result.pad_gaps_mm = contact_sensor.grasp_gaps_mm(data)
                     if max(result.pad_gaps_mm) > policy.max_support_gap_mm:
                         raise ValueError("grasp contact missing")

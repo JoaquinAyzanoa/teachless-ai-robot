@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { command, type SessionEvent } from "../api/session";
 import { scenarioLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { diagnosticSummary, type Correction, type Result, type SimulationProgress, type ValidationRun } from "./validation";
+import { diagnosticSummary, proposalDescription, type Correction, type Result, type SimulationProgress, type ValidationRun } from "./validation";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 
@@ -64,6 +64,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
     {run && <div className="original-simulation-summary">
       {historical && <span>{copy.historicalRun} · {run.number}</span>}
       <span>{run.height == null ? copy.standardTransfer : `${copy.transferHeight} · ${run.height} mm`}</span>
+      {batch?.grip_profile === "gradual" && <span>{copy.gradualGrip}</span>}
     </div>}
     {canRevalidate && <div><button className="primary" disabled={pending} onClick={() => void correct("revalidate")}>
       {pending ? copy.working : copy.revalidateCell}
@@ -94,7 +95,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
     </div>}
     {batch?.proposal && canCorrect && decision?.decision !== "reject" && <section className="card rule-review">
       <strong>{copy.proposedCorrection}</strong>
-      <p>{copy.raiseTransfer} · {batch.proposal.transfer_height_mm} mm</p>
+      <p>{proposalDescription(batch.proposal, copy)}</p>
       <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
       <div className="actions">
         <button className="primary" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>
@@ -102,6 +103,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, historical,
         <button onClick={() => void correct("comment")} disabled={pending || !comment.trim()}>{copy.comment}</button>
       </div>
     </section>}
+    {batch && !batch.proposal && canCorrect && passed < 8 && <p role="status">{copy.noSimulationCorrection}</p>}
     {(error || jobFailed) && <span role="alert">{copy.actionError}</span>}
   </section>;
 }

@@ -114,7 +114,7 @@ export function PointGraph({ target, session, copy }: {
           "target-arrow-color": "#93b1cc", "curve-style": "bezier" } },
         { selector: ":selected", style: { "border-width": 3, "border-color": "#0a85d4" } },
       ],
-      layout: { name: "breadthfirst", directed: true, roots: [data.root_id], padding: 45 },
+      layout: { name: "breadthfirst", directed: true, roots: [data.root_id], padding: 28 },
       maxZoom: 2.5,
     });
     instance.getElementById(data.root_id).select();
