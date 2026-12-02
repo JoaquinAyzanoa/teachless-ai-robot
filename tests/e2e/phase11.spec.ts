@@ -100,9 +100,9 @@ test("the conversation follows live tools, then exposes their history and review
   await expect(activity.locator(".trace-current")).toContainText("Check result");
   await expect(activity.getByText("Measure source geometry")).toBeVisible();
   const memory = activity.locator(".trace-step").filter({ hasText: "Semvec" });
-  await expect(memory.getByText("≈900 tokens saved")).toBeVisible();
-  await expect(memory.getByText("≈900 tokens saved")).toHaveAttribute("title",
-    "Selected memories use about 300 input tokens out of 1,200 for all eligible memories.");
+  await expect(memory.getByText("≈75%", { exact: true })).toBeVisible();
+  await expect(memory.getByRole("button")).toHaveCount(0);
+  await expect(memory).not.toContainText("Historical references");
   const timer = activity.locator(".trace-meta time");
   await expect(timer).toHaveText(/^\d+ sec$/);
   const elapsedWhileRunning = await timer.getAttribute("dateTime");

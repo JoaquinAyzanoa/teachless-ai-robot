@@ -10,7 +10,7 @@ export type Outcome = "running" | "completed" | "failed" | "inconclusive" | "int
 export type Step = {
   seq: number; kind: "handoff" | "stage" | "tool" | "check" | "evidence" | "scenario" | "output";
   label: string; actor?: Actor; engine?: string; outcome?: Outcome;
-  detail?: string[]; memories?: string[]; cadProposal?: string; duration?: number; started?: number;
+  detail?: string[]; cadProposal?: string; duration?: number; started?: number;
   memoryTokens?: { eligible: number; selected: number };
 };
 
@@ -140,8 +140,7 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
     ? copy.geometryCheck : copy.workerStatus };
 
   const memory = custom(event, "memory.consulted");
-  if (memory) return { seq, kind: "evidence", label: copy.referencesFound, engine: "Semvec",
-    detail: [`${copy.openSource} · ${memory.memory_ids.length}`], memories: memory.memory_ids,
+  if (memory) return { seq, kind: "evidence", label: "Semvec",
     memoryTokens: memory.estimated_input_tokens };
 
   const rules = custom(event, "rules.analyzing");

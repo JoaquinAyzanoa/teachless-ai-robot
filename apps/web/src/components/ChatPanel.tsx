@@ -245,7 +245,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           {editing && <Message text={editing.decision === "finish" ? copy.editingFinishedMessage : copy.editingContinuedMessage} user copy={copy} />}
           {activity && !(activity.operation === "validate_batch" && activity.state === "completed" && activity.progress) &&
             <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
-            invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />}
+            invoke={(kind, payload) => void invoke(kind, payload)} />}
           {activity?.followUp && <Message text={activity.followUp} cad copy={copy} />}
         </Fragment>;
         const requested = custom(event, "review.requested");

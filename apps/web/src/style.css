@@ -97,10 +97,10 @@ label { display: grid; gap: 5px; }
 .trace-cad-note { margin: 0; color: #825416; line-height: 1.45; }
 .trace-footer { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
 .trace-footer .activity-action { margin-inline-start: auto; }
-.trace-disclosure, .activity-action, .trace-sources button { display: inline-flex; align-items: center; gap: 5px;
+.trace-disclosure, .activity-action { display: inline-flex; align-items: center; gap: 5px;
   border-radius: 7px; padding: 4px 7px; font-size: .74rem; color: #2b527f; }
 .trace-disclosure { background: transparent; border-color: transparent; padding-left: 2px; }
-.trace-disclosure:hover, .activity-action:hover, .trace-sources button:hover { background: #eaf2ff; }
+.trace-disclosure:hover, .activity-action:hover { background: #eaf2ff; }
 .trace-disclosure[aria-expanded=true] svg { transform: rotate(90deg); }
 .trace-count { font-size: .7rem; font-variant-numeric: tabular-nums; color: #426188; }
 [data-issues] .trace-current .trace-count { color: #825416; font-weight: 650; }
@@ -126,7 +126,6 @@ label { display: grid; gap: 5px; }
 .trace-step[data-outcome=failed] .trace-outcome { color: #9c202a; }
 .trace-step[data-outcome=inconclusive] .trace-outcome { color: #804b0d; }
 .trace-step-content p, .activity-error { margin: 4px 0 0; font-size: .75rem; }
-.trace-sources { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 .trace-code { margin-top: 5px; font-size: .75rem; }
 .trace-code summary { width: fit-content; padding: 3px 6px; border-radius: 6px; color: #2b527f; cursor: pointer; }
 .trace-code summary:hover { background: #eaf2ff; }

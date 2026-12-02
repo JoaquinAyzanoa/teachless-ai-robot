@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { request, type Locale } from "../api/session";
-import type { EvidenceTarget } from "../evidence/PointGraph";
 import type { Copy } from "../i18n/text";
 import { actorLabels, traceStatus, traceTitle, type Activity, type Actor, type Outcome, type Step } from "../state/executionTrace";
 
@@ -93,13 +92,15 @@ function Assignee({ actor, copy }: { actor: Actor; copy: Copy }) {
   return <span className="trace-assignee" data-actor={actor}>{copy[actorLabels[actor]]}</span>;
 }
 
-function StepRow({ step, copy, locale, session, onEvidence }: {
-  step: Step; copy: Copy; locale: Locale; session: string; onEvidence: (target: EvidenceTarget) => void;
+function StepRow({ step, copy, locale, session }: {
+  step: Step; copy: Copy; locale: Locale; session: string;
 }) {
   const outcome = step.outcome && copy[step.kind === "scenario" && step.outcome === "completed" ? "passed"
     : step.kind === "scenario" && step.outcome === "inconclusive" ? "inconclusive" : outcomeLabels[step.outcome]];
   const tokens = step.memoryTokens;
-  const format = new Intl.NumberFormat(locale);
+  const saved = tokens && tokens.eligible > 0
+    ? new Intl.NumberFormat(locale, { style: "percent" }).format((tokens.eligible - tokens.selected) / tokens.eligible)
+    : undefined;
   return <li className="trace-step" data-kind={step.kind} data-outcome={step.outcome}>
     <span className="trace-step-icon"><TraceIcon name={step.kind} size={14} /></span>
     <div className="trace-step-content">
@@ -108,27 +109,20 @@ function StepRow({ step, copy, locale, session, onEvidence }: {
           {" "}<Assignee actor={step.actor} copy={copy} />
         </>}</span>
         {step.engine && <span className="trace-engine">{step.engine}</span>}
-        {tokens && <span className="trace-count" title={copy.memoryTokenDetails
-          .replace("{selected}", format.format(tokens.selected)).replace("{eligible}", format.format(tokens.eligible))}>
-          {copy.memoryTokensSaved.replace("{tokens}", format.format(tokens.eligible - tokens.selected))}
-        </span>}
+        {saved && <output className="trace-count" aria-label={copy.memoryTokensSaved.replace("{percent}", saved)}>≈{saved}</output>}
         {outcome && <span className="trace-outcome">{outcome}</span>}
         {step.duration !== undefined && step.duration >= 100 &&
           <time className="trace-time" dateTime={`PT${step.duration / 1000}S`}>{duration(step.duration, locale)}</time>}
       </div>
       {step.detail?.map((message, index) => <p key={index}>{message}</p>)}
       {step.cadProposal && <CadQueryCode key={step.cadProposal} session={session} artifactId={step.cadProposal} copy={copy} />}
-      {!!step.memories?.length && <div className="trace-sources">
-        {step.memories.map((memory, index) => <button key={memory}
-          onClick={() => onEvidence({ kind: "memory", memory })}>{copy.openSource} {index + 1}</button>)}
-      </div>}
     </div>
   </li>;
 }
 
-export function ChatActivity({ activity, copy, locale, session, invoke, onEvidence }: {
+export function ChatActivity({ activity, copy, locale, session, invoke }: {
   activity: Activity; copy: Copy; locale: Locale; session: string;
-  invoke: (kind: string, payload: object) => void; onEvidence: (target: EvidenceTarget) => void;
+  invoke: (kind: string, payload: object) => void;
 }) {
   const { id, actor, state, steps, progress } = activity;
   const [disclosure, setDisclosure] = useState<boolean>();
@@ -203,7 +197,7 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
     </div>}
     {expandable && open && <div className="trace-body">
       {!!history.length && <ol>{history.map((step) =>
-        <StepRow key={step.seq} step={step} copy={copy} locale={locale} session={session} onEvidence={onEvidence} />)}</ol>}
+        <StepRow key={step.seq} step={step} copy={copy} locale={locale} session={session} />)}</ol>}
     </div>}
   </article>;
 }
