@@ -74,6 +74,7 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
     assert not any(isinstance(item, Unknown) for item in sketch.observations)
     assert [item.value_mm for item in sketch.observations if isinstance(item, Numeric)] == [20, 8]
     assert sketch.observations[1].kind == "through"
+    assert jobs.claim().operation == "build_original"
     jobs.submit(session_id, "old-card", "answer_fields", answers, None)
     with pytest.raises(ValueError, match="out of date"):
         asyncio.run(run_job(jobs, store, jobs.claim()))

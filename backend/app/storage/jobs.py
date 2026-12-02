@@ -53,37 +53,40 @@ class Jobs:
         return row
 
     def submit(self, session_id, command_id, operation, payload, revision) -> str:
-        request_hash = hashlib.sha256(encode([operation, payload, revision]).encode()).hexdigest()
         with self.db.transaction() as conn:
-            session = self.session_row(conn, session_id)
-            prior = conn.execute(
-                "SELECT id,request_hash FROM jobs WHERE session_id=? AND command_id=?",
-                (session_id, command_id),
-            ).fetchone()
-            if prior:
-                if prior["request_hash"] != request_hash:
-                    raise Conflict("Command ID already exists with different input")
-                return prior["id"]
-            if operation != "preview_step" and session["active_revision"] != revision:
-                raise Conflict("Source revision is stale")
-            job_id = uuid4().hex
-            conn.execute(
-                """INSERT INTO jobs(id,session_id,command_id,request_hash,operation,payload_json,
-                                    source_revision) VALUES(?,?,?,?,?,?,?)""",
-                (job_id, session_id, command_id, request_hash, operation, encode(payload), revision),
-            )
-            self.event(conn, session_id, {"type": "CUSTOM", "name": "job.queued", "value": {
-                "operation": operation, "artifact_id": payload.get("artifact_id"),
-            }}, job_id)
-            if operation == "chat" and isinstance(payload.get("message"), str) and payload["message"].strip():
-                from backend.app.storage.agent_memory import remember_event
+            return self.enqueue(conn, session_id, command_id, operation, payload, revision)
 
-                seq = self.event(conn, session_id, {
-                    "type": "CUSTOM", "name": "chat.message", "value": {"text": payload["message"]},
-                }, job_id)
-                remember_event(conn, session, seq, role="director", kind="request",
-                               subject_id="chat", summary=payload["message"])
-            return job_id
+    def enqueue(self, conn, session_id, command_id, operation, payload, revision) -> str:
+        request_hash = hashlib.sha256(encode([operation, payload, revision]).encode()).hexdigest()
+        session = self.session_row(conn, session_id)
+        prior = conn.execute(
+            "SELECT id,request_hash FROM jobs WHERE session_id=? AND command_id=?",
+            (session_id, command_id),
+        ).fetchone()
+        if prior:
+            if prior["request_hash"] != request_hash:
+                raise Conflict("Command ID already exists with different input")
+            return prior["id"]
+        if operation != "preview_step" and session["active_revision"] != revision:
+            raise Conflict("Source revision is stale")
+        job_id = uuid4().hex
+        conn.execute(
+            """INSERT INTO jobs(id,session_id,command_id,request_hash,operation,payload_json,
+                                source_revision) VALUES(?,?,?,?,?,?,?)""",
+            (job_id, session_id, command_id, request_hash, operation, encode(payload), revision),
+        )
+        self.event(conn, session_id, {"type": "CUSTOM", "name": "job.queued", "value": {
+            "operation": operation, "artifact_id": payload.get("artifact_id"),
+        }}, job_id)
+        if operation == "chat" and isinstance(payload.get("message"), str) and payload["message"].strip():
+            from backend.app.storage.agent_memory import remember_event
+
+            seq = self.event(conn, session_id, {
+                "type": "CUSTOM", "name": "chat.message", "value": {"text": payload["message"]},
+            }, job_id)
+            remember_event(conn, session, seq, role="director", kind="request",
+                           subject_id="chat", summary=payload["message"])
+        return job_id
 
     def claim(self) -> Job | None:
         with self.db.transaction() as conn:
@@ -183,6 +186,8 @@ class Jobs:
                 subject_id=review_id, revision=revision,
                 summary=f"Technician chose {decision} for {row['kind']} {revision}. {comment or ''}",
             )
+            if decision == "accept" and row["kind"] == "variant_drawing":
+                self.enqueue(conn, session_id, f"rules:{revision}", "discover_rules", {}, revision)
             return updated
 
     def events(self, session_id, after=0, limit=100):

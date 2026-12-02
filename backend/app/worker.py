@@ -14,6 +14,21 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "discover_rules":
+        if provider is None:
+            raise RuntimeError("Claude provider is unavailable")
+        from backend.app.agents.reglas.discover import discover
+
+        with jobs.db.connect() as conn:
+            context = json.loads(jobs.session_row(conn, job.session_id)["context_json"])
+        notes = await memory(job, "reglas", "History rules and examples", context) if memory else []
+        return await discover(jobs, store, job, provider,
+                              [f"{item.memory_id}: {item.summary}" for item in notes],
+                              context.get("locale"))
+    if job.operation == "review_rules":
+        from backend.app.workflows.review_rules import review_rules
+
+        return review_rules(jobs, store, job)
     if job.operation == "edit_parameter":
         from backend.app.workflows.edit_selection import edit
 
@@ -101,13 +116,7 @@ async def work(jobs: Jobs, store: ArtifactStore, provider=None, memory=None) -> 
                     task.cancel()
                     break
             result = await task
-            status = publish(jobs, job, result)
-            if status == "completed":
-                for event in result.events:
-                    if event.get("name") == "sketch.ready" and not event["value"]["missing"]:
-                        artifact_id = event["value"]["artifact_id"]
-                        jobs.submit(job.session_id, f"build:{artifact_id}", "build_original",
-                                    {"artifact_id": artifact_id}, job.source_revision)
+            publish(jobs, job, result)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
                 task.cancel()

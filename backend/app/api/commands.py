@@ -6,6 +6,7 @@ from pydantic import Field
 
 from backend.app.api.catalog import service_jobs
 from backend.app.domain.geometry import Contract, Identifier
+from backend.app.domain.rules import ReviewRules
 from backend.app.domain.sketch import SketchAnswers
 from backend.app.storage.jobs import Conflict, encode
 from backend.app.workflows.edit_selection import EditRequest
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/api/v1/sessions")
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -78,6 +79,10 @@ def command(session_id: str, value: Command):
                 if chat.artifact_id:
                     jobs.artifact(session_id, chat.artifact_id)
                 payload = chat.model_dump()
+            case "review_rules":
+                review = ReviewRules.model_validate(value.payload)
+                jobs.artifact(session_id, review.artifact_id)
+                payload = review.model_dump(mode="json")
             case "edit_parameter":
                 if value.revision_id is None:
                     raise ValueError("Approve the original drawing before editing")

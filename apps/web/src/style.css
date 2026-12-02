@@ -69,3 +69,7 @@ label { display: grid; gap: 5px; }
 .comparison p { margin: 0; }
 .blue-marker { color: #1a6ff0; }
 .red-marker { color: #dc2626; }
+.rule-review, .rule-row { display: grid; gap: 8px; }
+.rule-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.rule-row p { margin: 0; }
+button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }

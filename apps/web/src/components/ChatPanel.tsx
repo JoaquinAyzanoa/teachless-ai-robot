@@ -4,6 +4,7 @@ import { command, request, type Attachment, type SessionEvent } from "../api/ses
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import type { Dimension, Drawing } from "../drawing/DrawingView";
+import { RuleReview, type RuleProposal } from "../rules/RuleReview";
 import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
 import { ReviewCard, type Review } from "./ReviewCard";
@@ -43,6 +44,9 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     }
   }
   const jobs = jobInfo(events);
+  const ruleProposal = [...events].reverse().map(({ event }) => custom(event, "rules.proposed"))
+    .find((value) => value?.variant_revision === revision) as RuleProposal | undefined;
+  const reviewedRules = new Set(events.map(({ event }) => custom(event, "rules.reviewed")?.review_id));
   const sketches = events.map(({ event }) => custom(event, "sketch.ready"))
     .filter((value): value is Sketch => value !== null && value.missing.length > 0);
   const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
@@ -100,12 +104,15 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
         const tool = custom(event, "tool.status"), progress = custom(event, "job.progress");
         if (user || response) return <p className={`message ${user ? "user" : ""}`} key={seq}>{(user ?? response).text}</p>;
+        if (custom(event, "rules.analyzing")) return <p className="progress" key={seq}>{copy.analyzeRules}</p>;
         if (tool || progress) return <p className="progress" key={seq}>{tool ? `${copy.operation} · ${tool.name}` : progress.message}</p>;
         return null;
       })}
       {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
         copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
         focus={onSketchFocus} />)}
+      {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
+        session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
       {[...reviews.values()].map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}
         decide={async (review, decision, comment) => {
           await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,

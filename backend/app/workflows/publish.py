@@ -28,10 +28,25 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             state = "failed"
         else:
             state = "completed"
-            for event in result.events:
-                jobs.event(conn, job.session_id, event, job.id, job.attempt)
             for artifact in result.artifacts:
                 jobs.insert_artifact(conn, job.session_id, artifact)
+            for event in result.events:
+                seq = jobs.event(conn, job.session_id, event, job.id, job.attempt)
+                if event.get("name") == "rules.training_evaluated":
+                    from backend.app.storage.agent_memory import remember_event
+
+                    value = event["value"]
+                    reference = "; ".join(
+                        f'{row["program_id"]} ({row["error_mm"]:.2f} mm error)'
+                        for row in value["train"]
+                    )
+                    remember_event(conn, session, seq, role="reglas", kind="evaluation",
+                                   subject_id=value["rule_id"],
+                                   summary=f'{value["target"]}: {value["explanation"]}. {reference}')
+                if event.get("name") == "sketch.ready" and not event["value"]["missing"]:
+                    artifact_id = event["value"]["artifact_id"]
+                    jobs.enqueue(conn, job.session_id, f"build:{artifact_id}", "build_original",
+                                 {"artifact_id": artifact_id}, job.source_revision)
             for key, payload in result.evidence:
                 conn.execute(
                     "INSERT INTO evidence_outbox(projection_key,payload_json) VALUES(?,?)",
