@@ -1,0 +1,319 @@
+{
+  "$defs": {
+    "Grip": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "open_gripper",
+            "close_gripper"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "Grip",
+      "type": "object"
+    },
+    "JointMove": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "move_joint",
+          "title": "Kind",
+          "type": "string"
+        },
+        "speed_rad_s": {
+          "default": 0.6,
+          "exclusiveMinimum": 0,
+          "title": "Speed Rad S",
+          "type": "number"
+        },
+        "target": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "target"
+      ],
+      "title": "JointMove",
+      "type": "object"
+    },
+    "LinearMove": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "move_linear",
+          "title": "Kind",
+          "type": "string"
+        },
+        "speed_mm_s": {
+          "default": 80,
+          "exclusiveMinimum": 0,
+          "title": "Speed Mm S",
+          "type": "number"
+        },
+        "target": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "target"
+      ],
+      "title": "LinearMove",
+      "type": "object"
+    },
+    "ProgramPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "frame_id": {
+          "enum": [
+            "cell",
+            "part",
+            "tray",
+            "seat",
+            "home"
+          ],
+          "title": "Frame Id",
+          "type": "string"
+        },
+        "orientation_mode": {
+          "default": "fixed",
+          "enum": [
+            "fixed",
+            "support_down",
+            "seat_from_grasp"
+          ],
+          "title": "Orientation Mode",
+          "type": "string"
+        },
+        "point_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Point Id",
+          "type": "string"
+        },
+        "xyz_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Xyz Mm",
+          "type": "array"
+        },
+        "xyzw": {
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Xyzw",
+          "type": "array"
+        }
+      },
+      "required": [
+        "point_id",
+        "frame_id",
+        "xyz_mm"
+      ],
+      "title": "ProgramPoint",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "actions": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "close_gripper": "#/$defs/Grip",
+            "move_joint": "#/$defs/JointMove",
+            "move_linear": "#/$defs/LinearMove",
+            "open_gripper": "#/$defs/Grip"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/JointMove"
+          },
+          {
+            "$ref": "#/$defs/LinearMove"
+          },
+          {
+            "$ref": "#/$defs/Grip"
+          }
+        ]
+      },
+      "title": "Actions",
+      "type": "array"
+    },
+    "angular_unit": {
+      "const": "rad",
+      "default": "rad",
+      "title": "Angular Unit",
+      "type": "string"
+    },
+    "cell_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Cell Version",
+      "type": "string"
+    },
+    "geometry_revision": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Geometry Revision",
+      "type": "string"
+    },
+    "id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "length_unit": {
+      "const": "mm",
+      "default": "mm",
+      "title": "Length Unit",
+      "type": "string"
+    },
+    "part_size_mm": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Part Size Mm",
+      "type": "array"
+    },
+    "points": {
+      "items": {
+        "$ref": "#/$defs/ProgramPoint"
+      },
+      "title": "Points",
+      "type": "array"
+    },
+    "profile_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Profile Id",
+      "type": "string"
+    },
+    "quaternion_order": {
+      "const": "xyzw",
+      "default": "xyzw",
+      "title": "Quaternion Order",
+      "type": "string"
+    },
+    "revision": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Revision",
+      "type": "string"
+    },
+    "rule_set_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Rule Set Id",
+      "type": "string"
+    },
+    "scenario_input": {
+      "const": "part-pose-in-tray",
+      "default": "part-pose-in-tray",
+      "title": "Scenario Input",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "program.v1",
+      "default": "program.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "transform_direction": {
+      "const": "child-to-parent",
+      "default": "child-to-parent",
+      "title": "Transform Direction",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "revision",
+    "cell_version",
+    "geometry_revision",
+    "rule_set_id",
+    "profile_id",
+    "part_size_mm",
+    "points",
+    "actions"
+  ],
+  "title": "ProgramV1",
+  "type": "object"
+}

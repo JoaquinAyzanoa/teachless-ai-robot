@@ -7,12 +7,14 @@ import tempfile
 from pathlib import Path
 
 from backend.app.domain.geometry import Pose
+from backend.app.domain.program import ProgramV1
 from backend.app.domain.revisions import PartRevision
 from backend.app.domain.selection import EDIT_COMMAND
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = {
     "pose": Pose.model_json_schema,
+    "program": ProgramV1.model_json_schema,
     "part-revision": PartRevision.model_json_schema,
     "edit-command": EDIT_COMMAND.json_schema,
 }

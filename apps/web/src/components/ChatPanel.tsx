@@ -4,6 +4,7 @@ import { command, request, type Attachment, type SessionEvent } from "../api/ses
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import type { Dimension, Drawing } from "../drawing/DrawingView";
+import { CandidateView, PendingRules, type Candidate, type Pending } from "../rules/Candidate";
 import { RuleReview, type RuleProposal } from "../rules/RuleReview";
 import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
@@ -44,6 +45,11 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     }
   }
   const jobs = jobInfo(events);
+  const candidateEvent = [...events].reverse().find(({ event }) =>
+    custom(event, "candidate.ready")?.geometry_revision === revision
+    || custom(event, "candidate.pending")?.revision_id === revision);
+  const candidate = candidateEvent && custom(candidateEvent.event, "candidate.ready") as Candidate | undefined;
+  const pending = candidateEvent && custom(candidateEvent.event, "candidate.pending") as Pending | undefined;
   const ruleProposal = [...events].reverse().map(({ event }) => custom(event, "rules.proposed"))
     .find((value) => value?.variant_revision === revision) as RuleProposal | undefined;
   const reviewedRules = new Set(events.map(({ event }) => custom(event, "rules.reviewed")?.review_id));
@@ -111,6 +117,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
         copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
         focus={onSketchFocus} />)}
+      {candidate && <CandidateView copy={copy} candidate={candidate} />}
+      {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending} />}
       {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
       {[...reviews.values()].map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}

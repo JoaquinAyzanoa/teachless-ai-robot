@@ -6,6 +6,7 @@ from pydantic import Field
 
 from backend.app.api.catalog import service_jobs
 from backend.app.domain.geometry import Contract, Identifier
+from backend.app.domain.program import CorrectRule
 from backend.app.domain.rules import ReviewRules
 from backend.app.domain.sketch import SketchAnswers
 from backend.app.storage.jobs import Conflict, encode
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/api/v1/sessions")
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules", "correct_rule"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -79,6 +80,10 @@ def command(session_id: str, value: Command):
                 if chat.artifact_id:
                     jobs.artifact(session_id, chat.artifact_id)
                 payload = chat.model_dump()
+            case "correct_rule":
+                correction = CorrectRule.model_validate(value.payload)
+                jobs.artifact(session_id, correction.rule_set_id)
+                payload = correction.model_dump(mode="json")
             case "review_rules":
                 review = ReviewRules.model_validate(value.payload)
                 jobs.artifact(session_id, review.artifact_id)

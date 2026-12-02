@@ -43,6 +43,10 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                     remember_event(conn, session, seq, role="reglas", kind="evaluation",
                                    subject_id=value["rule_id"],
                                    summary=f'{value["target"]}: {value["explanation"]}. {reference}')
+                if event.get("name") in {"rules.reviewed", "rules.corrected"}:
+                    artifact_id = event["value"]["artifact_id"]
+                    jobs.enqueue(conn, job.session_id, f"compile:{artifact_id}", "compile_candidate",
+                                 {"artifact_id": artifact_id}, job.source_revision)
                 if event.get("name") == "sketch.ready" and not event["value"]["missing"]:
                     artifact_id = event["value"]["artifact_id"]
                     jobs.enqueue(conn, job.session_id, f"build:{artifact_id}", "build_original",

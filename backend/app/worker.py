@@ -14,6 +14,14 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "compile_candidate":
+        from backend.app.workflows.compile_candidate import compile_candidate
+
+        return await compile_candidate(jobs, store, job)
+    if job.operation == "correct_rule":
+        from backend.app.workflows.compile_candidate import correct_rule
+
+        return correct_rule(jobs, store, job)
     if job.operation == "discover_rules":
         if provider is None:
             raise RuntimeError("Claude provider is unavailable")
