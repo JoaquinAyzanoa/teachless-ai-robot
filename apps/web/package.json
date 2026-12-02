@@ -1,0 +1,23 @@
+{
+  "name": "@teachless/web",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev": "vite", "build": "tsc --noEmit && vite build"},
+  "dependencies": {
+    "@ag-ui/core": "^0.0.46",
+    "@fontsource-variable/inter": "^5.2.0",
+    "@fontsource-variable/outfit": "^5.2.0",
+    "cytoscape": "^3.33.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.180.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  }
+}

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+for dependency in uv npm podman; do
+    command -v "$dependency" >/dev/null || { echo "Install $dependency before setup." >&2; exit 1; }
+done
+podman info >/dev/null
+uv sync --frozen
+npm ci
+npx playwright install chromium
+podman pull "$(cat infra/neo4j/image)"
+case "$(podman info --format '{{.Host.Arch}}')" in
+    arm64|aarch64) cad_platform=aarch64-manylinux_2_36 ;;
+    *) echo "This CAD image lock targets Linux arm64 on Apple Silicon." >&2; exit 1 ;;
+esac
+uv pip install --target runners/cad/.python-packages --python-version 3.11 \
+    --python-platform "$cad_platform" --only-binary :all: -r runners/cad/requirements.txt
+podman build -t teachless-cad:local runners/cad
+uv run --frozen python -m backend.app.infra.preflight

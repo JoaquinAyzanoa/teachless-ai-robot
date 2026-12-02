@@ -1,0 +1,10 @@
+{
+  "name": "teachless-ai-robot",
+  "private": true,
+  "workspaces": ["apps/web"],
+  "scripts": {"test:e2e": "playwright test"},
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "json-schema-to-typescript": "^15.0.4"
+  }
+}

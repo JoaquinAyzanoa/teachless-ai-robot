@@ -1,0 +1,13 @@
+:root {
+  --white: #fff;
+  --ice-blue: #f3f7fc;
+  --navy: #0d2a52;
+  --ink: #0b1b33;
+  --line: #e2e9f2;
+  color: var(--ink);
+  background: var(--ice-blue);
+  font-family: "Inter Variable", Arial, sans-serif;
+}
+body { margin: 0; padding: 32px; }
+main { background: var(--white); border: 1px solid var(--line); border-radius: 24px; padding: 24px; }
+h1 { margin-top: 0; font-family: "Outfit Variable", Arial, sans-serif; color: var(--navy); }

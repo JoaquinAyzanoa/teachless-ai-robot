@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if ! command -v uv >/dev/null || ! command -v node >/dev/null || ! command -v podman >/dev/null; then
+    echo "Demo requires uv, Node.js and Podman. Run ./scripts/setup after installing them." >&2
+    exit 1
+fi
+[ -x .venv/bin/python ] || { echo "Run ./scripts/setup first." >&2; exit 1; }
+exec .venv/bin/python -m backend.app.infra.demo "$@"

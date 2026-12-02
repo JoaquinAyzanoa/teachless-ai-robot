@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local application state
+/data/
+/node_modules/
+/apps/web/node_modules/
+/apps/web/dist/
+/playwright-report/
+/test-results/
