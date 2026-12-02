@@ -1,6 +1,6 @@
 import type { BaseEvent } from "@ag-ui/core";
 import type { SessionEvent } from "../api/session";
-import { geometryReason, operationError, scenarioLabel, simulationReason } from "../i18n/labels";
+import { displayExplanation, geometryReason, operationError, scenarioLabel, simulationReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings } from "./sessionReducer";
 
@@ -18,6 +18,7 @@ export type Activity = {
   started?: number; ended?: number; runStartSeq?: number; error?: string; steps: Step[];
   progress?: { finished: number; passed?: number }; action?: string; drawingRevision?: string;
   capacityBlocked?: boolean;
+  cadBlocked?: { stopReason?: string };
 };
 
 const operationLabels: Partial<Record<string, keyof Copy>> = {
@@ -97,11 +98,15 @@ function finishTool(step: Step, record: { status?: string; duration_ms?: number 
 
 function cadDetails(diagnostic: unknown, copy: Copy): string[] | undefined {
   if (Array.isArray(diagnostic)) {
-    return diagnostic.map(({ reason, expected_mm, actual_mm, expected, observed }) => {
-      const label = geometryReason(reason, copy);
+    return [...new Set(diagnostic.map(({ reason, field_label, field_id, expected_mm, actual_mm, expected, observed }) => {
       const before = expected_mm ?? expected, after = actual_mm ?? observed;
-      return typeof before === "number" && typeof after === "number" ? `${label} · ${before} → ${after} mm` : label;
-    });
+      const label = geometryReason(reason === "measurement-difference" && after == null ? "measure-unverified" : reason, copy);
+      const field = typeof field_label === "string" ? displayExplanation(field_label)
+        : typeof field_id === "string" ? displayExplanation(field_id.replace(/[_-]/g, " ").replace(/^./, c => c.toUpperCase())) : "";
+      const measured = typeof before !== "number" ? undefined
+        : typeof after === "number" ? `${before} → ${after} mm` : `${copy.expected} ${before} mm`;
+      return [field, label, measured].filter(Boolean).join(" · ");
+    }))];
   }
   const distance = (diagnostic as { distance_mm?: number } | null)?.distance_mm;
   if (typeof distance === "number") return [`${copy.measuredDifference} · ${distance.toFixed(2)} mm`];
@@ -121,7 +126,7 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
   if (operation) return { seq, kind: "stage", label: copy[operation[0]], actor: operation[1], engine: operation[2] };
 
   const attempt = custom(event, "cad.attempt");
-  if (attempt) return { seq, kind: "check", label: `${copy.cadAttempt} ${attempt.attempt}`, actor: "cad",
+  if (attempt) return { seq, kind: "check", label: `${copy.cadAttempt} ${attempt.attempt}${attempt.limit ? `/${attempt.limit}` : ""}`, actor: "cad",
     outcome: attempt.status === "passed" ? "completed" : "inconclusive", detail: cadDetails(attempt.diagnostic, copy) };
 
   const progress = custom(event, "job.progress");
@@ -149,9 +154,9 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
   if (drawing) return { seq, kind: "output", label: copy.reviewReady, actor: "cad" };
   const geometry = custom(event, "cad.reconstructed");
   const cadProposal = typeof geometry?.cad_proposal === "string" ? geometry.cad_proposal : undefined;
-  if (geometry?.passed || cadProposal) {
+  if (geometry) {
     return { seq, kind: "output", label: geometry.passed ? copy.geometryVerified : copy.reconstruction,
-      actor: "cad", cadProposal };
+      actor: "cad", cadProposal, outcome: geometry.passed === false ? "inconclusive" : undefined };
   }
   const candidate = custom(event, "candidate.ready");
   if (candidate && Array.isArray(candidate.points)) return { seq, kind: "output", label: copy.candidate,
@@ -189,6 +194,8 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
     }
     if (custom(event, "workflow.stage")?.stage === "read_sketch") state.action = "read_sketch";
     if (custom(event, "candidate.pending")?.evidence_revision_id) state.capacityBlocked = true;
+    const reconstruction = custom(event, "cad.reconstructed");
+    if (reconstruction?.passed === false) state.cadBlocked = { stopReason: reconstruction.stop_reason };
 
     if (event.type === "RUN_STARTED") {
       if (state.state === "failed") state.steps.push({ seq, kind: "stage", label: copy.retry });
@@ -199,6 +206,7 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       state.error = undefined;
       state.progress = undefined;
       state.capacityBlocked = undefined;
+      state.cadBlocked = undefined;
     } else if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
       const { code, message } = event as BaseEvent & { code?: string; message?: string };
       state.state = event.type === "RUN_FINISHED" ? "completed"

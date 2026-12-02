@@ -28,8 +28,19 @@ async def analyze_photo(
     jobs.stage(job, "read_sketch")
     path = store.attempt_dir(job.id, job.attempt) / "oriented.png"
     width, height = await asyncio.to_thread(orient, store.path(source["path"]), path)
+    with jobs.db.connect() as conn:
+        prior = conn.execute(
+            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
+               AND json_extract(payload_json,'$.value.source_id')=? ORDER BY seq DESC LIMIT 1""",
+            (job.session_id, source["id"]),
+        ).fetchone()
+    previous = None
+    if prior:
+        record = jobs.artifact(job.session_id, prior[0])
+        previous = Sketch.model_validate(json.loads(store.path(record["path"]).read_text())["sketch"])
     sketch = await observe(provider, path.read_bytes(), job.payload["message"], locale,
-                           job_audit(jobs, job))
+                           job_audit(jobs, job), previous=previous)
     oriented = store.seal(path, source["revision"], "png")
     return sketch_publication(
         store, job, sketch, oriented.id, source["id"], (width, height),

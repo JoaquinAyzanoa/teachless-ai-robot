@@ -39,3 +39,64 @@ test("one card focuses two different regions and submits both measurements", asy
     answers: { wall: { kind: "numeric", value: 20, unit: "mm" }, hole: { kind: "through" } },
   }});
 });
+
+test("a stopped sketch reconstruction shows what to fix and a verified plan opens for review", async ({ page }) => {
+  const metadata = { jobId: "sketch-cad", attempt: 1 };
+  let verified = false;
+  const diagnostic = [{
+    field_id: "hole_center_y", field_label: "Hole center from the front edge",
+    reason: "measurement-difference", expected_mm: 20, actual_mm: 36,
+  }];
+  const event = (name: string, value: Record<string, unknown>, job = false) =>
+    ({ type: "CUSTOM", name, value, ...(job ? { metadata } : {}) });
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    const events = [
+      event("artifact.uploaded", { artifact_id: "photo", kind: "jpeg", filename: "sketch.jpg" }),
+      event("sketch.ready", { artifact_id: "sketch", source_id: "photo", image_id: "photo",
+        image_size: [100, 50], missing: [] }),
+      event("job.queued", { operation: "build_original" }, true),
+      { type: "RUN_STARTED", metadata },
+      event("cad.attempt", { attempt: 4, limit: 6, status: verified ? "passed" : "retry",
+        diagnostic: verified ? [] : diagnostic }, true),
+      event("cad.reconstructed", { source_id: "sketch", revision_id: "r1", mesh: "sketch-mesh",
+        passed: verified, ...(verified ? {} : { stop_reason: "no_progress" }) }, true),
+      ...(verified ? [
+        event("drawing.ready", { source_id: "sketch", revision_id: "r1", drawing_id: "drawing",
+          mapping_id: "drawing-map", mesh_id: "sketch-mesh" }, true),
+        event("review.requested", { review_id: "r", revision_id: "r1", kind: "original_drawing" }, true),
+      ] : []),
+      { type: "RUN_FINISHED", metadata },
+    ];
+    await route.fulfill({ json: { ...snapshot, last_seq: events.length,
+      events: events.map((entry, index) => ({ seq: index + 1, event: entry })) } });
+  });
+  await page.route(/\/events\?/, (route) => route.fulfill({ status: 204 }));
+  await page.route("**/artifacts/sketch-mesh", (route) => route.fulfill({ json: {
+    bounds_mm: [[0, 0, 0], [1, 1, 1]], vertices: [0, 0, 0, 1, 0, 0, 0, 1, 1], indices: [0, 1, 2],
+  } }));
+  await page.route("**/artifacts/drawing-map", (route) => route.fulfill({ json: {
+    width: 100, height: 50, revision_id: "r1", dimensions: [],
+  } }));
+  await page.goto("/");
+  const activity = page.locator("[data-job-id=sketch-cad]");
+  const workspace = page.getByRole("region", { name: "Workspace" });
+  await expect(activity.locator(".trace-status")).toHaveText("Needs adjustment");
+  await expect(activity).toContainText("The last attempts returned the same discrepancies.");
+  await expect(activity).toContainText("send corrections with their reference edges");
+  await activity.getByRole("button", { name: /Activity/ }).click();
+  await expect(activity).toContainText("CAD attempt 4/6");
+  await expect(activity).toContainText("Hole center from the front edge · Measurement differs · 20 → 36 mm");
+  await workspace.getByRole("button", { name: "View unverified solid" }).click();
+  await expect(workspace.getByText("Unverified reconstruction", { exact: true })).toBeVisible();
+  await expect(workspace.locator("canvas")).toBeVisible();
+  await workspace.getByRole("button", { name: "Show drawing photo" }).click();
+  await expect(workspace.getByRole("img", { name: "Drawing photo" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accept", exact: true })).toHaveCount(0);
+
+  verified = true;
+  await page.reload();
+  await expect(workspace.getByRole("button", { name: "Return to source" })).toBeVisible();
+  await expect(workspace.getByRole("link", { name: "Download SVG" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+});

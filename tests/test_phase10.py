@@ -28,6 +28,7 @@ import json
 from pathlib import Path
 import cadquery as cq
 from compare import compare
+from inspect_shape import describe
 
 def housing(left):
     result = cq.Workplane("XY").box(50, 40, 16, centered=(False, False, False))
@@ -52,6 +53,18 @@ identical = compare(reference, housing(8), .1)
 assert identical["passed"], identical
 within_tolerance = compare(reference, housing(8.04), .1)
 assert within_tolerance["passed"], within_tolerance
+
+for depth in (5, 10):
+    part = cq.Workplane("XY").box(100, 40, 16, centered=False)
+    pocket = cq.Workplane("XY", origin=(12, 8, 10)).box(76, 24, 6, centered=False)
+    drill = cq.Workplane("XY", origin=(30, 20, 10 - depth)).circle(4).extrude(depth)
+    sketch = describe(part.cut(pocket).cut(drill).val(), sketch=True)
+    floor, = sketch["pockets"]
+    assert floor["bounds_mm"] == [[12, 8, 10], [88, 32, 10]], floor
+    bore, = [face for face in sketch["faces"] if face["kind"] == "CYLINDER"]
+    assert abs(bore["depth_mm"] - depth) < 1e-6, bore
+    assert bore["through"] == (depth == 10), bore
+
 Path("/output/check.json").write_text(json.dumps({"changed":changed["discrepancies"]}))
 """)
     try:
@@ -106,6 +119,41 @@ def test_sketch_comparison_verifies_an_individual_hole_coordinate():
     wrong = sketch.model_copy(update={"observations": (sketch.observations[0].model_copy(update={"value": 26}),)})
     diff, = sketch_differences(wrong, plan, {"faces": [left, right]})
     assert (diff["expected_mm"], diff["actual_mm"]) == (26, 25)
+
+
+def test_sketch_compares_a_pocket_and_a_hole_through_its_floor():
+    from backend.app.agents.cad.reconstruct import sketch_differences
+    from backend.app.domain.geometry_report import BuildProposal
+    from backend.app.domain.sketch import Sketch
+
+    fields = [
+        ("pocket_length", "recess", "numeric", {"value": 76, "unit": "mm"}),
+        ("pocket_offset", "recess", "numeric", {"value": 12, "unit": "mm"}),
+        ("hole", "bore", "through", {}),
+    ]
+    sketch = Sketch.model_validate({"views": ["section"], "observations": [
+        {"field_id": name, "feature_id": feature, "label": name, "kind": kind, **value,
+         "region": {"xmin": .1, "xmax": .9, "ymin": .1, "ymax": .2}}
+        for name, feature, kind, value in fields
+    ]})
+    plan = BuildProposal.model_validate({"script": "unused", "parameters_mm": {}, "bindings": [
+        {"field_id": "pocket_length", "measure": "pocket-extent", "axis": 0, "centre_mm": [50, 20, 10]},
+        {"field_id": "pocket_offset", "measure": "pocket-offset", "axis": 0,
+         "datum": "min", "centre_mm": [50, 20, 10]},
+        {"field_id": "hole", "measure": "cylinder-depth", "axis": 2, "centre_mm": [30, 20, 5]},
+    ]})
+    face = {"kind": "CYLINDER", "center": [30.5, 20, 5], "axis_midpoint": [30, 20, 5],
+            "axis": [0, 0, 1], "depth_mm": 10, "through": True}
+    inventory = {"size_mm": [100, 40, 16], "bounds_mm": [[0, 0, 0], [100, 40, 16]],
+                 "faces": [face], "pockets": [{"bounds_mm": [[12, 8, 10], [88, 32, 10]], "opening": "max"}]}
+    assert not sketch_differences(sketch, plan, inventory)
+    face["through"] = False
+    inventory["pockets"][0]["bounds_mm"][1][0] = 86
+    issues = sketch_differences(sketch, plan, inventory)
+    assert [(issue["field_id"], issue["reason"]) for issue in issues] == [
+        ("pocket_length", "measure-unverified"), ("pocket_offset", "measure-unverified"),
+        ("hole", "through-hole-unverified"),
+    ]
 
 
 def test_step_upload_previews_and_chat_starts_a_verified_drawing(tmp_path, monkeypatch):

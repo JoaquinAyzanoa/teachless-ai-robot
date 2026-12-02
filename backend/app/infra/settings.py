@@ -22,6 +22,7 @@ class ServiceSettings(LocalSettings):
     data_dir: Path = Field(ROOT / "data", validation_alias="TEACHLESS_DATA_DIR")
     bolt_uri: str = Field("bolt://127.0.0.1:7687", validation_alias="TEACHLESS_BOLT_URI")
     instance_id: str = Field("", validation_alias="TEACHLESS_INSTANCE_ID")
+    cad_max_attempts: PositiveInt = Field(6, validation_alias="TEACHLESS_CAD_MAX_ATTEMPTS")
 
 
 class ClaudeSettings(LocalSettings):

@@ -61,6 +61,24 @@ def test_cad_repeats_measured_failure():
     assert len(attempts) == 2
 
 
+def test_cad_goes_past_three_attempts_while_the_diagnosis_changes(monkeypatch):
+    monkeypatch.setenv("TEACHLESS_CAD_MAX_ATTEMPTS", "6")
+
+    async def attempt(n, previous):
+        return {"status": "retry" if n < 5 else "passed", "diagnostic": {"distance_mm": 1 / n}}
+
+    result = asyncio.run(cad_attempts(attempt))
+    assert result["status"] == "passed" and result["attempts"] == 5
+
+
+def test_cad_reports_when_repeated_diagnostics_stop_the_loop():
+    async def attempt(n, previous):
+        return {"status": "retry", "diagnostic": [{"reason": "measurement-difference", "actual_mm": 12}]}
+
+    result = asyncio.run(cad_attempts(attempt, max_attempts=6))
+    assert result["attempts"] == 4 and result["stop_reason"] == "no_progress"
+
+
 def test_semvec_uses_only_delivered_evidence_authorized_for_role_and_cell(tmp_path):
     jobs = Jobs(Database(tmp_path / "session.sqlite"))
     first = jobs.create_session()

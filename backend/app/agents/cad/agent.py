@@ -1,3 +1,6 @@
+import json
+
+from backend.app.infra.settings import ServiceSettings
 from backend.app.workflows.agent_run import run_agent
 
 PROMPT = (
@@ -7,17 +10,26 @@ PROMPT = (
 )
 
 
-async def cad_attempts(operation, *, max_attempts=3, audit=lambda _: None):
+async def cad_attempts(operation, *, max_attempts=None, audit=lambda _: None):
+    limit = max_attempts if max_attempts is not None else ServiceSettings().cad_max_attempts
     previous = None
-    for attempt in range(1, max_attempts + 1):
+    last_diagnostic = None
+    identical = 0
+    for attempt in range(1, limit + 1):
         previous = await operation(attempt, previous)
+        diagnostic = previous.get("diagnostic")
         audit({"type": "CUSTOM", "name": "cad.attempt", "value": {
-            "attempt": attempt, "status": previous["status"],
-            "diagnostic": previous.get("diagnostic"),
+            "attempt": attempt, "limit": limit, "status": previous["status"],
+            "diagnostic": diagnostic,
         }})
         if previous["status"] in ("passed", "needs_input"):
-            return previous
-    return previous
+            return {**previous, "attempts": attempt}
+        signature = json.dumps(diagnostic, sort_keys=True)
+        identical = identical + 1 if signature == last_diagnostic else 1
+        last_diagnostic = signature
+        if identical >= 4:
+            return {**previous, "attempts": attempt, "stop_reason": "no_progress"}
+    return {**previous, "attempts": limit, "stop_reason": "attempt_limit"}
 
 
 async def solve(provider, content, tools, output, audit):

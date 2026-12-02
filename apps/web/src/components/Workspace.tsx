@@ -58,6 +58,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
   const [variantOpen, setVariantOpen] = useState(false);
+  const [draftRevision, setDraftRevision] = useState<string>();
   const [playingOriginal, setPlayingOriginal] = useState(false);
   const [refreshingOriginal, setRefreshingOriginal] = useState(false);
   const [refreshJob, setRefreshJob] = useState<string>();
@@ -66,9 +67,11 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
 
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
-  const reconstruction = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "cad.reconstructed"))
-    .find((value) => resultIsForAttachment(value) && !unattended.has(value.revision_id)) : undefined) as Reconstruction | undefined;
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
+  const reconstruction = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "cad.reconstructed"))
+    .find((value) => value && value.source_id === drawingSource && !unattended.has(value.revision_id)) : undefined) as Reconstruction | undefined;
+  const unverifiedSketch = !step && reconstruction?.passed === false && reconstruction.mesh ? reconstruction : undefined;
+  const draftOpen = unverifiedSketch != null && unverifiedSketch.revision_id === draftRevision;
   const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === drawingSource &&
       !unattended.has(value.revision_id)) as Drawing | undefined;
@@ -114,7 +117,8 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   const displayDrawing = drawing && [...events].reverse().map(({ event }) => custom(event, "drawing.sheet_ready"))
     .find((value) => value?.original_id === drawing.drawing_id) as
     Pick<Drawing, "drawing_id" | "mapping_id"> | undefined;
-  const automaticDrawingId = !variant && originalDrawing?.auto_open ? originalDrawing.drawing_id : undefined;
+  const automaticDrawingId = !variant && originalDrawing && (originalDrawing.auto_open || !step)
+    ? originalDrawing.drawing_id : undefined;
   useEffect(() => {
     if (!automaticDrawingId) return;
     setDrawingOpen(true);
@@ -131,7 +135,8 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
   const canPlayOriginal = showAdvanced && (step || (originalDrawing && approvedDrawings.has(originalDrawing.revision_id)));
-  const meshId = variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
+  const meshId = draftOpen ? unverifiedSketch.mesh
+    : variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
   useEffect(() => {
     setError(false);
     if (!meshId) return;
@@ -164,11 +169,13 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
           </button>}
           {variant && <button onClick={() => {
             setVariantOpen(!variantOpen);
+            setDraftRevision(undefined);
             setDrawingOpen(false);
             setPlayingOriginal(false);
             setComparisonOpen(false);
           }}>{variantOpen ? copy.showSource : copy.showVariant}</button>}
           {drawing && <button onClick={() => {
+            setDraftRevision(undefined);
             setDrawingOpen(playingOriginal || !drawingOpen);
             setPlayingOriginal(false);
             setComparisonOpen(false);
@@ -178,6 +185,11 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
           {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>
             {comparisonOpen ? copy.closeComparison : copy.compare}
           </button>}
+          {unverifiedSketch && <button aria-pressed={draftOpen} onClick={() => {
+            setDraftRevision(draftOpen ? undefined : unverifiedSketch.revision_id);
+            setDrawingOpen(false);
+            setVariantOpen(false);
+          }}>{draftOpen ? copy.showSketch : copy.viewDraftSolid}</button>}
         </>}
       </div>
     </header>
@@ -206,7 +218,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
     </div>
       : attachment ? <div className="artifact">
       <div className="artifact-header">
-        <span>{variant && (variantOpen || drawingOpen) ? copy.variant : copy.original}</span>
+        <span>{draftOpen ? copy.unverifiedSolid : variant && (variantOpen || drawingOpen) ? copy.variant : copy.original}</span>
         {step && model && !showAdvanced && <span>{copy.stepPreviewOnly}</span>}
         {step && !originalDrawing && drawingJob && ["CUSTOM", "RUN_STARTED"].includes(drawingJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
@@ -225,6 +237,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
         : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
           <PartViewer data={model} copy={copy} />
         </Suspense>
+        : draftOpen ? <p role={error ? "alert" : "status"}>{error ? copy.viewerError : copy.preparingMesh}</p>
         : sketch ? <SketchOverlay sketch={sketch} session={session} fieldId={sketchFocus} copy={copy} />
         : <div className="canvas">
           {attachment.kind !== "step"

@@ -12,7 +12,7 @@ from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
 from import_step import read_one_solid
-from inspect_shape import describe
+from inspect_shape import describe, rectangular_floors
 
 SVG = "http://www.w3.org/2000/svg"
 PAGE_WIDTH, PAGE_HEIGHT = 1050, 742.5
@@ -153,31 +153,11 @@ def extent(paths):
     return min(xs), max(xs), min(ys), max(ys)
 
 
-def top_pockets(solid, lo, hi):
-    """Find upward-facing, enclosed rectangular floors and verify the opening."""
-    tolerance = 1e-4
-    for face in solid.Faces():
-        if face.geomType() != "PLANE" or face.normalAt().z < .9999:
-            continue
-        edges = face.outerWire().Edges()
-        if len(edges) != 4:
-            continue
-        box = face.BoundingBox()
-        if (box.zlen > tolerance or box.zmin <= lo[2] + tolerance or box.zmax >= hi[2] - tolerance
-                or box.xmin <= lo[0] + tolerance or box.xmax >= hi[0] - tolerance
-                or box.ymin <= lo[1] + tolerance or box.ymax >= hi[1] - tolerance
-                or any(edge.geomType() != "LINE" for edge in edges)
-                or not math.isclose(sum(edge.Length() for edge in edges), 2 * (box.xlen + box.ylen),
-                                    abs_tol=tolerance)):
-            continue
-        yield box
-
-
 def annotate_pockets(group, solid, lo, hi, screen, plan_paths):
     plan_vertices = {tuple(round(value, 4) for value in p) for path in plan_paths for p in path}
     top_vertices = {(round(p.x, 4), round(p.y, 4)) for p in (vertex.Center() for vertex in solid.Vertices())
                     if math.isclose(p.z, hi[2], abs_tol=1e-4)}
-    pockets = sorted(top_pockets(solid, lo, hi), key=lambda box: (box.xmin, box.ymin, box.zmax))
+    pockets = sorted(rectangular_floors(solid, lo, hi), key=lambda box: (box.xmin, box.ymin, box.zmax))
     dimensions = []
     for index, box in enumerate(pockets, 1):
         corners = [(box.xmin, box.ymin), (box.xmax, box.ymin),

@@ -71,6 +71,7 @@ export function ruleReason(reason: string, copy: Copy) {
 const geometryReasons: Record<string, keyof Copy> = {
   "missing-cylinder": "missingCylinder", diameter_mm: "diameterDifference",
   depth_mm: "depthDifference", "through-hole-unverified": "throughUnverified",
+  "measure-unverified": "measureUnverified", "measurement-difference": "measureMismatch",
 };
 
 export function geometryReason(reason: string, copy: Copy) {

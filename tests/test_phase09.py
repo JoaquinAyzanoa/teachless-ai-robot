@@ -103,3 +103,17 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
     jobs.submit(session_id, "old-card", "answer_fields", answers, None)
     with pytest.raises(ValueError, match="out of date"):
         asyncio.run(run_job(jobs, store, jobs.claim()))
+
+    class CorrectionVision:
+        async def complete(self, prompt, messages, tools):
+            context = messages[0]["content"][1]["text"]
+            assert "Read the revised measurements" in context
+            assert "Prior observations to revise" in context
+            assert '"value":2.0,"unit":"cm","source":"technician"' in context
+            return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "revised",
+                                "input": sketch.model_dump(mode="json")}]
+
+    jobs.submit(session_id, "correction", "chat",
+                {"message": "Read the revised measurements", "artifact_id": upload["artifact_id"]}, None)
+    next_sketch = asyncio.run(run_job(jobs, store, jobs.claim(), CorrectionVision()))
+    assert next_sketch.events[0]["value"]["missing"] == []

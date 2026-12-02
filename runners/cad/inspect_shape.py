@@ -1,5 +1,7 @@
 """Measure geometry on the trusted side of the CAD boundary."""
 
+import math
+
 import cadquery as cq
 
 
@@ -9,8 +11,36 @@ def vector(point):
     return point.X(), point.Y(), point.Z()
 
 
-def describe(solid):
+def rectangular_floors(solid, lo, hi, direction=1):
+    tolerance = 1e-4
+    for face in solid.Faces():
+        if face.geomType() != "PLANE" or direction * face.normalAt().z < .9999:
+            continue
+        edges = face.outerWire().Edges()
+        if len(edges) != 4:
+            continue
+        box = face.BoundingBox()
+        if (box.zlen > tolerance or box.zmin <= lo[2] + tolerance or box.zmax >= hi[2] - tolerance
+                or box.xmin <= lo[0] + tolerance or box.xmax >= hi[0] - tolerance
+                or box.ymin <= lo[1] + tolerance or box.ymax >= hi[1] - tolerance
+                or any(edge.geomType() != "LINE" for edge in edges)
+                or not math.isclose(sum(edge.Length() for edge in edges), 2 * (box.xlen + box.ylen),
+                                    abs_tol=tolerance)):
+            continue
+        yield box
+
+
+def through_bore(solid, midpoint, axis, depth, radius, area, bounds):
+    if not math.isclose(area, math.tau * radius * depth, rel_tol=1e-5, abs_tol=1e-5):
+        return False
+    span = math.dist(*bounds) + 1
+    path = cq.Edge.makeLine(midpoint - axis * span, midpoint + axis * span)
+    return not any(edge.Length() > 1e-5 for edge in solid.intersect(path).Edges())
+
+
+def describe(solid, *, sketch=False):
     box = solid.BoundingBox()
+    bounds = [[box.xmin, box.ymin, box.zmin], [box.xmax, box.ymax, box.zmax]]
     features = []
     for index, face in enumerate(solid.Faces()):
         data = {"id": f"face-{index}", "kind": face.geomType(),
@@ -23,9 +53,16 @@ def describe(solid):
             projections = [cq.Vector(vertex.Center()).dot(cq.Vector(*data["axis"]))
                            for vertex in face.Vertices()]
             data["depth_mm"] = max(projections) - min(projections) if projections else 0
+            if sketch and projections and data["depth_mm"] > 1e-5:
+                axis, origin = cq.Vector(*data["axis"]), cq.Vector(*data["axis_origin"])
+                midpoint = origin + axis * ((max(projections) + min(projections)) / 2 - origin.dot(axis))
+                data["axis_midpoint"] = vector(midpoint)
+                data["through"] = through_bore(
+                    solid, midpoint, axis, data["depth_mm"], cylinder.Radius(), data["area_mm2"], bounds,
+                )
         features.append(data)
-    return {
-        "bounds_mm": [[box.xmin, box.ymin, box.zmin], [box.xmax, box.ymax, box.zmax]],
+    report = {
+        "bounds_mm": bounds,
         "size_mm": [box.xlen, box.ylen, box.zlen],
         "volume_mm3": solid.Volume(), "faces": features,
         "edges": [
@@ -33,3 +70,11 @@ def describe(solid):
              "length_mm": edge.Length()} for edge in solid.Edges()
         ],
     }
+    if sketch:
+        report["pockets"] = [
+            {"bounds_mm": [[floor.xmin, floor.ymin, floor.zmin], [floor.xmax, floor.ymax, floor.zmax]],
+             "opening": opening}
+            for opening, direction in (("max", 1), ("min", -1))
+            for floor in rectangular_floors(solid, *bounds, direction)
+        ]
+    return report

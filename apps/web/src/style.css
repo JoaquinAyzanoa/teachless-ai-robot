@@ -94,6 +94,7 @@ label { display: grid; gap: 5px; }
 .trace-current progress { display: block; width: 100%; height: 5px; margin-top: 6px; accent-color: #246ebd; }
 .trace-current .trace-time { margin-inline-start: auto; }
 .trace-result { display: flex; align-items: center; gap: 6px; color: #29634f; font-size: .75rem; }
+.trace-cad-note { margin: 0; color: #825416; line-height: 1.45; }
 .trace-footer { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
 .trace-footer .activity-action { margin-inline-start: auto; }
 .trace-disclosure, .activity-action, .trace-sources button { display: inline-flex; align-items: center; gap: 5px;

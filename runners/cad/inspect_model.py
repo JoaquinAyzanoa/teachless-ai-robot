@@ -28,7 +28,7 @@ def revised_pocket(original, edit):
 def main():
     job = json.loads(Path("/input/manifest.json").read_text())
     solid, units = read_one_solid(Path("/input/model.step"))
-    result = describe(solid)
+    result = describe(solid, sketch=job.get("sketch", False))
     if Path("/input/reference.step").exists():
         original, _ = read_one_solid(Path("/input/reference.step"))
         pocket_edit = job.get("pocket_edit")

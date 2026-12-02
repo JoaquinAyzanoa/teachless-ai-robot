@@ -109,8 +109,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const reviewedRules = new Set(events.map(({ event }) => custom(event, "rules.reviewed")?.review_id));
   const rulesAlreadyReviewed = !!ruleProposal && reviewedRules.has(ruleProposal.review_id);
   const showEditingReview = acceptedVariant && !editingInProgress && finishedAt === undefined && !rulesAlreadyReviewed;
-  const sketches = events.map(({ event }) => custom(event, "sketch.ready"))
-    .filter((value): value is Sketch => value !== null && value.missing.length > 0);
+  const activeSketch = [...attachmentEvents].reverse().map(({ event }) => custom(event, "sketch.ready"))
+    .find((value) => value?.source_id === attachment?.artifact_id) as Sketch | undefined;
   const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
 
   async function invoke(kind: string, payload: object) {
@@ -219,6 +219,13 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
         const editing = custom(event, "editing.decided");
         const activity = activities.get(seq);
+        const sketch = custom(event, "sketch.ready") as Sketch | null;
+        if (sketch?.missing.length && sketch.source_id === attachment?.artifact_id &&
+            (answered.has(sketch.review_id) || sketch.artifact_id === activeSketch?.artifact_id)) {
+          return <MissingMeasures key={sketch.review_id} sketch={sketch}
+            copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
+            focus={onSketchFocus} />;
+        }
         if (user || response || editing || activity) return <Fragment key={seq}>
           {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />}
           {editing && <Message text={editing.decision === "finish" ? copy.editingFinishedMessage : copy.editingContinuedMessage} user copy={copy} />}
@@ -239,9 +246,6 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       })}
       {showEditingReview && revision && <EditingReview key={revision} copy={copy} session={session} revision={revision}
         keepEditing={editingDecision === "keep_editing"} disabled={sending || pendingUpload} />}
-      {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
-        copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
-        focus={onSketchFocus} />)}
       {release && !editingInProgress && <ReleasePanel key={release.review_id} release={release} decision={releaseDecision}
         copy={copy} locale={locale} session={session} />}
       {candidate && !editingInProgress && <CandidateView copy={copy} candidate={candidate}

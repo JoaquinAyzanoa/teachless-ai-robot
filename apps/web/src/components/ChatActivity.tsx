@@ -120,13 +120,15 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
   const assignee = steps.find((step) => step.kind === "handoff" && step.seq >= (activity.runStartSeq ?? 0))?.actor;
   const title = traceTitle(activity, copy);
   const capacityBlocked = state === "completed" && activity.capacityBlocked;
-  const stateText = capacityBlocked ? copy.needsAdjustment : traceStatus(state, copy);
+  const cadBlocked = state === "completed" ? activity.cadBlocked : undefined;
+  const stateText = capacityBlocked || cadBlocked ? copy.needsAdjustment : traceStatus(state, copy);
   const verified = state === "completed" && !open
     ? [...steps].reverse().find((step) => step.kind === "check" && step.outcome === "completed" && step.detail?.length)
     : undefined;
   const passCount = progress?.passed === undefined ? undefined : `${progress.passed}/8 ${copy.passed.toLocaleLowerCase(locale)}`;
 
-  const issues = capacityBlocked || (state === "completed" && progress?.passed !== undefined && progress.passed < progress.finished);
+  const issues = !!cadBlocked || capacityBlocked ||
+    (state === "completed" && progress?.passed !== undefined && progress.passed < progress.finished);
 
   return <article className="chat-activity" data-job-id={id} data-state={state} data-issues={issues || undefined}>
     <div className="trace-head">
@@ -156,7 +158,12 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
           <progress aria-label={copy.checkScenarios} value={progress.finished} max={8} />}
       </div>
     </div>}
-    {verified && <div className="trace-result">
+    {cadBlocked && <p className="trace-cad-note" role="status">{copy.cadUnverified}{" "}
+      {cadBlocked.stopReason === "no_progress" && <>{copy.cadNoProgress}{" "}</>}
+      {cadBlocked.stopReason === "attempt_limit" && <>{copy.cadAttemptLimit}{" "}</>}
+      {activity.operation === "build_original" ? copy.cadCorrectSketch : copy.cadCorrectStep}
+    </p>}
+    {verified && !cadBlocked && <div className="trace-result">
       <TraceIcon name="check" size={14} />{verified.detail?.[0]}
     </div>}
     {(expandable || (id && (active || state === "failed" || state === "queued"))) && <div className="trace-footer">
