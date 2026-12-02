@@ -9,7 +9,7 @@ def interpolate(a, b, step):
 
 
 def path_between(start, goal, valid, *, seed=42, budget=160):
-    if not valid(goal):
+    if not valid(start) or not valid(goal):
         return None
 
     def segment(a, b):

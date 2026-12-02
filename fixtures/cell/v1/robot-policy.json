@@ -1,5 +1,5 @@
 {
-  "policy_id": "ur5e-2f85-reference-v1",
+  "policy_id": "ur5e-2f85-reference-v2",
   "workspace_z_mm": [-30, 850],
   "workspace_radius_mm": 950,
   "gripper_aperture_mm": [4, 85],
@@ -8,6 +8,7 @@
   "fixture_retreat_mm": 45,
   "corrected_tool_retreat_mm": 105,
   "transfer_overhead_mm": 30,
+  "empty_travel_headroom_mm": 100,
   "max_contact_penetration_mm": 1,
   "max_support_gap_mm": 1
 }

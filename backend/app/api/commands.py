@@ -13,7 +13,9 @@ from backend.app.infra.settings import ServiceSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.jobs import Conflict, encode
 from backend.app.workflows.edit_selection import EditRequest
-from backend.app.workflows.reference_playback import BindingChoice, current_binding, selection_from
+from backend.app.workflows.reference_playback import (
+    BindingChoice, ReferenceRefresh, current_binding, refresh_inputs, selection_from,
+)
 from backend.app.tools.robotics.grasp_binding import SupportProposal
 from backend.app.workflows.release import ReleaseDecision, decide as decide_release
 from backend.app.workflows.validate_batch import SimulationCorrection
@@ -23,7 +25,7 @@ router = APIRouter(prefix="/api/v1/sessions")
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "correct_simulation", "release"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "refresh_reference", "correct_simulation", "release"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -106,6 +108,10 @@ def command(session_id: str, value: Command):
                 correction = SimulationCorrection.model_validate(value.payload)
                 jobs.artifact(session_id, correction.artifact_id)
                 payload = correction.model_dump(mode="json")
+            case "refresh_reference":
+                target = ReferenceRefresh.model_validate(value.payload)
+                payload = refresh_inputs(jobs, ArtifactStore(ServiceSettings().data_dir), session_id, target.artifact_id)
+                return {"job_id": jobs.submit(session_id, value.command_id, "simulate_reference", payload, value.revision_id)}
             case "simulate_reference":
                 choice = BindingChoice.model_validate(value.payload)
                 artifact = jobs.artifact(session_id, choice.artifact_id)

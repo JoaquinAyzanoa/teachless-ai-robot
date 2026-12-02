@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import type { BaseEvent } from "@ag-ui/core";
 import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
@@ -31,6 +31,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   onEvidence: (target: EvidenceTarget) => void;
   selected: { dimension: Dimension; drawing: Drawing } | null;
 }) {
+  const dragDepth = useRef(0);
+  const [draggingFile, setDraggingFile] = useState(false);
   const [draft, setDraft] = useState("");
   const [reference, setReference] = useState<{ dimension: string; value: string } | null>(null);
   const options = selected?.dimension.reference_options ?? [];
@@ -110,7 +112,37 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     }
   }
 
-  return <section className="panel chat" aria-label={copy.chat}>
+  function enterFileDrag(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDraggingFile(true);
+  }
+
+  function allowFileDrop(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function leaveFileDrag() {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDraggingFile(false);
+  }
+
+  function dropFile(event: DragEvent) {
+    const { files } = event.dataTransfer;
+    if (!files.length) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDraggingFile(false);
+    if (files.length === 1) void upload(files[0]);
+    else setError(copy.singleAttachment);
+  }
+
+  return <section className="panel chat" aria-label={copy.chat}
+    onDragEnter={enterFileDrag} onDragOver={allowFileDrop} onDragLeave={leaveFileDrag} onDrop={dropFile}>
+    {draggingFile && <div className="attachment-drop" role="status">{copy.dropAttachment}</div>}
     <h2>{copy.chat}</h2>
     <div className="messages" role="log">
       <p className="message">{copy.welcome}</p>
@@ -180,8 +212,16 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       </div>}
       {attachment && <span>{copy.attachment} · {attachment.filename}</span>}
       <div className="actions">
-        <label className="fileButton">{copy.attach}
-          <input type="file" accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => void upload(event.target.files?.[0])} />
+        <label className="fileButton" title={copy.attach}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21.4 11.6l-9.2 9.2a5.5 5.5 0 0 1-7.8-7.8l9.9-9.9a3.7 3.7 0 0 1 5.2 5.2l-9.9 9.9a1.8 1.8 0 0 1-2.6-2.6l9.2-9.2" />
+          </svg>
+          <input type="file" aria-label={copy.attach} accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            void upload(file);
+          }} />
         </label>
         <button className="primary" type="submit" disabled={!draft.trim() || sending || (!!selected && !selectedReference)}>{copy.send}</button>
       </div>

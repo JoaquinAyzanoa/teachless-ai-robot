@@ -70,3 +70,43 @@ def test_playback_renders_the_approved_mesh_inside_the_collision_envelope(prepar
     part, = [geom for geom in playback["geometry"] if geom["name"] == "piece_body"]
     assert part["type"] == "mesh" and part["indices"] == [0, 1, 2]
     assert part["vertices"][:3] == pytest.approx((-.05, -.02, -.008))
+
+
+def test_confirmed_own_piece_stays_near_the_work_area_between_home_and_pick(prepared):
+    from backend.app.tools.robotics.frames import fit_support
+    from backend.app.tools.robotics.grasp_binding import GraspPair
+
+    program = prepared.model_copy(update={"part_size_mm": (78, 40, 16)})
+    scenario = fit_support(scenarios()[0], program.part_size_mm)
+    selection = GraspPair(
+        faces=("face-1", "face-3"), width_mm=40,
+        contact_points_mm=((39, 0, 12), (39, 40, 12)),
+    )
+    model = model_for(program.part_size_mm)
+    trajectory = interpret(program, model, scenario, grasp=selection)
+    assert trajectory.status == "passed", trajectory.diagnostic
+    for phase in ("approach", "return"):
+        start = next(index for index, step in enumerate(trajectory.steps) if step["step"] == phase)
+        tcp = np.asarray([trajectory.steps[start - 1]["tcp_mm"], *(
+            step["tcp_mm"] for step in trajectory.steps if step["step"] == phase
+        )])
+        assert tcp[:, 2].max() <= tcp[[0, -1], 2].max() + 100, phase
+        assert np.linalg.norm(np.diff(tcp, axis=0), axis=1).sum() < 1_500, phase
+
+
+def test_right_side_grasp_reports_fixture_interference_before_release(prepared):
+    from backend.app.tools.robotics.frames import fit_support
+    from backend.app.tools.robotics.grasp_binding import GraspPair
+
+    program = prepared.model_copy(update={"part_size_mm": (78, 40, 16)})
+    scenario = fit_support(next(s for s in scenarios() if s.scenario_id == "A-right"), program.part_size_mm)
+    selection = GraspPair(
+        faces=("face-4", "face-2"), width_mm=16,
+        contact_points_mm=((39, 10, 0), (39, 10, 16)),
+    )
+    trajectory = interpret(program, model_for(program.part_size_mm), scenario, grasp=selection)
+    assert trajectory.status == "failed"
+    assert trajectory.diagnostic["step"] == "release"
+    assert "fixture_left" in trajectory.diagnostic["geometries"]
+    assert trajectory.diagnostic["distance_mm"] < 0
+    assert not any(step["mode"] == "seated" for step in trajectory.steps)

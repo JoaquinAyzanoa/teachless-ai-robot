@@ -16,7 +16,7 @@ from backend.app.tools.robotics.gripper import contacts_reached, joint_indices, 
 from backend.app.tools.robotics.joint_path import interpolate, path_between
 from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.reach import (
-    TCP, arm_indices, home_configuration, reachable_pose, solve_pose,
+    TCP, arm_indices, home_configuration, nearest_arm_angles, reachable_pose, solve_pose,
 )
 from backend.app.tools.robotics.trajectory import Trajectory
 
@@ -28,6 +28,10 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
     arm = arm_indices(model)
     resolution = profile()
     policy = robot_policy()
+    reference = check is None
+    along_tool_axis = bool(program.transfer_height_mm or (
+        reference and scenario.orientation in {"left", "right"}
+    ))
     relative = frames()[scenario.pose.parent].compose(scenario.pose)
     piece_xyz, piece_rot = np.asarray(relative.xyz_mm), relative.rotation
     targets = transform_points(program, scenario, model, grasp=grasp)
@@ -87,6 +91,10 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
         plan_data = mujoco.MjData(model)
         scan = Clearance(model, resolution.clearance_mm + .25)
         checks = MotionChecks(model, policy)
+        ceiling = (
+            max(tcp()[0][2], position[2]) + policy.empty_travel_headroom_mm
+            if motion.id in {"approach", "return"} else policy.workspace_z_mm[1]
+        )
 
         def valid(positions):
             if abort and abort():
@@ -104,6 +112,8 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                 pq = (rotate * attach_rotation).as_quat()
                 plan_data.mocap_quat[0] = [pq[3], *pq[:3]]
                 mujoco.mj_forward(model, plan_data)
+            if plan_data.site(TCP).xpos[2] * 1000 > ceiling:
+                return False
             sample = {"step": motion.id, "mode": outcome, "t": time}
             return not (checks.check(plan_data, sample) or scan(plan_data, sample))
 
@@ -123,9 +133,12 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                     final = solve_pose(model, position, orientation, test, precise=True)[arm]
                 except ValueError:
                     continue
-                if all(np.linalg.norm(previous - final) > .05 for previous in goals):
-                    goals.append(final)
+                for equivalent in (nearest_arm_angles(model, final, start), final):
+                    if all(np.linalg.norm(previous - equivalent) > .05 for previous in goals):
+                        goals.append(equivalent)
             goals.sort(key=lambda item: np.linalg.norm(item - start))
+        planned_release_failure = None
+        release_reachable = False
         for goal in goals:
             if motion.id == "transfer" and scenario.orientation == "right":
                 seat_seed = qpos.copy()
@@ -143,11 +156,14 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                     for indices in finger_joints:
                         plan_data.qpos[indices] = seated_q[indices] * fraction
                     mujoco.mj_forward(model, plan_data)
-                    if scan(plan_data, {"step": "release", "mode": "seated", "t": time}):
+                    failure = scan(plan_data, {"step": "release", "mode": "seated", "t": time})
+                    if failure:
+                        planned_release_failure = planned_release_failure or failure
                         can_release = False
                         break
                 if not can_release:
                     continue
+                release_reachable = True
             path = path_between(start, goal, valid)
             if path:
                 for waypoint in path:
@@ -158,6 +174,9 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                         qpos[arm] = step
                         record(motion.id, duration / len(count))
                 return
+        if planned_release_failure and not release_reachable:
+            result.diagnostic = planned_release_failure
+            raise ValueError(planned_release_failure["reason"])
         raise ValueError(f"No clearance-checked path for {motion.id}")
 
     move = None
@@ -209,7 +228,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                         "xyzw": attach_rotation.as_quat().tolist(),
                     }
                     targets.update(seat_targets(
-                        seat, attach_offset, attach_rotation, program.transfer_height_mm, policy,
+                        seat, attach_offset, attach_rotation, along_tool_axis, policy,
                     ))
                     outcome = "attached"
                 record(move.id, .2)
@@ -220,8 +239,8 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                 level = max(program.transfer_height_mm, start[2], position[2] + policy.transfer_overhead_mm)
                 raised = np.array([start[0], start[1], level])
                 linear_to(raised, source_rotation, move.id)
-            if move.kind == "move_joint" and ((move.id == "approach" and check is not None)
-                    or (program.transfer_height_mm and move.id in {"transfer", "return"})):
+            if move.kind == "move_joint" and (move.id in {"approach", "return"}
+                    or ((reference or program.transfer_height_mm) and move.id == "transfer")):
                 planned_joint(move, position, orientation)
             elif move.kind == "move_joint":
                 start = qpos.copy()

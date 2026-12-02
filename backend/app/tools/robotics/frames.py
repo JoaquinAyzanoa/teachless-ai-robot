@@ -54,15 +54,15 @@ def transform_points(program, scenario, model, *, cell_frames=None, grasp=None):
     grasp_position, grasp_rotation = targets["grasp"]
     offset = grasp_rotation.inv().apply(np.asarray(part.xyz_mm) - grasp_position)
     orientation = grasp_rotation.inv() * part.rotation
-    targets.update(seat_targets(seat, offset, orientation, program.transfer_height_mm, policy))
+    targets.update(seat_targets(seat, offset, orientation, bool(program.transfer_height_mm), policy))
     return targets
 
 
-def seat_targets(seat, tcp_to_part_offset, tcp_to_part_rotation, transfer_height, policy):
+def seat_targets(seat, tcp_to_part_offset, tcp_to_part_rotation, along_tool_axis, policy):
     rotation = seat.rotation * tcp_to_part_rotation.inv()
     position = np.asarray(seat.xyz_mm) - rotation.apply(tcp_to_part_offset)
     retreat = (
-        -rotation.apply([0, 0, 1]) * policy.corrected_tool_retreat_mm if transfer_height
+        -rotation.apply([0, 0, 1]) * policy.corrected_tool_retreat_mm if along_tool_axis
         else np.array([0, 0, policy.fixture_retreat_mm])
     )
     return {"seat": (position, rotation), "seat_approach": (position + retreat, rotation)}

@@ -32,12 +32,12 @@ select, textarea { background: var(--white); border: 1px solid var(--line); bord
 .panel { background: var(--white); border: 1px solid var(--line); border-radius: 24px; padding: 20px; box-shadow: 0 12px 30px rgb(13 42 82 / .05); }
 .startup { padding: 18px 26px; }
 label { display: grid; gap: 5px; }
-.workbench { display: grid; grid-template-columns: minmax(295px, 360px) minmax(0, 1fr); gap: 15px; padding: 16px; }
+.workbench { display: grid; grid-template-columns: clamp(380px, 34vw, 540px) minmax(0, 1fr); gap: 15px; padding: 16px; }
 @media (min-width: 771px) {
   #root { height: 100dvh; }
   .workbench { flex: 1; min-height: 0; }
 }
-.chat { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+.chat { position: relative; display: flex; flex-direction: column; min-height: 0; gap: 12px; }
 .messages { display: grid; align-content: start; gap: 12px; overflow-y: auto; overflow-wrap: anywhere; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); }
 .message, .card, .progress { background: var(--ice-blue); border-radius: 14px; padding: 12px; margin: 0; }
 .message.user { background: var(--navy); color: var(--white); justify-self: end; }
@@ -46,7 +46,12 @@ label { display: grid; gap: 5px; }
 .job, .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .compose { display: grid; gap: 8px; }
 .compose textarea { min-height: 74px; resize: vertical; }
-.fileButton { position: relative; }
+.fileButton { position: relative; display: inline-grid; place-items: center; width: 42px; height: 42px; padding: 0; color: var(--navy); }
+.fileButton:hover { background: var(--ice-blue); }
+.attachment-drop { position: absolute; z-index: 1; inset: 10px; display: grid; place-items: center;
+  padding: 20px; border: 2px dashed var(--focus); border-radius: 17px;
+  color: var(--navy); font-weight: 600; text-align: center; background: rgb(243 247 252 / .96);
+  pointer-events: none; }
 .fileButton input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .fileButton:focus-within { outline: 2px solid var(--focus); }
 .workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; overflow: auto; }

@@ -5,7 +5,7 @@ from pydantic import model_validator
 
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.infra.settings import ROOT
-from backend.app.tools.cell import PartBinding, scenarios
+from backend.app.tools.cell import PartBinding, robot_policy, scenarios
 from backend.app.tools.robotics.frames import fit_support
 from backend.app.tools.robotics.grasp_binding import Support, propose_grasps
 from backend.app.tools.robotics.interpreter import interpret
@@ -28,6 +28,43 @@ class BindingChoice(Contract):
         if self.grasp_faces is not None and len(set(self.grasp_faces)) != 2:
             raise ValueError("Choose two distinct grasp faces")
         return self
+
+
+class ReferenceRefresh(Contract):
+    artifact_id: Identifier
+
+
+def refresh_inputs(jobs, store, session_id, trajectory_id):
+    """Reuse the current source and the actual confirmed grasp from an older playback."""
+    with jobs.db.connect() as conn:
+        source_id = jobs.latest_upload(conn, session_id)
+        event = conn.execute(
+            """SELECT json_extract(payload_json,'$.value') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='trajectory.ready'
+               AND json_extract(payload_json,'$.value.source_id')=? ORDER BY seq DESC LIMIT 1""",
+            (session_id, source_id),
+        ).fetchone()
+        trajectory = json.loads(event[0]) if event else {}
+        if trajectory.get("artifact_id") != trajectory_id:
+            raise ValueError("This simulation belongs to a previous attachment or selection")
+        preview = conn.execute(
+            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='mesh.ready'
+               AND json_extract(payload_json,'$.value.source_id')=?
+               AND json_extract(payload_json,'$.value.revision_id')=? ORDER BY seq DESC LIMIT 1""",
+            (session_id, source_id, trajectory["revision_id"]),
+        ).fetchone()
+
+    if binding_id := trajectory.get("binding_id"):
+        binding = jobs.artifact(session_id, binding_id)
+        data = json.loads(store.path(binding["path"]).read_bytes())
+        return BindingChoice(
+            artifact_id=data["mesh_id"], mesh_revision=data["revision_id"],
+            support=data["support"], grasp_faces=data["grasp_faces"],
+        ).model_dump(mode="json")
+    if preview:
+        return {"artifact_id": preview[0], "source_id": source_id}
+    raise ValueError("Confirm the grasp faces to update this simulation")
 
 
 def reference_rules():
@@ -139,5 +176,6 @@ async def original_playback(jobs, store, job):
             "artifact_id": file.id, "source_id": source["id"], "revision_id": mesh["revision"],
             "status": trajectory["status"], "diagnostic": trajectory["diagnostic"],
             "binding_id": artifacts[0].id if artifacts else None,
+            "motion_policy": robot_policy().policy_id,
         }},
     ))

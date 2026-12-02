@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { artifactUrl, type Attachment, type SessionEvent } from "../api/session";
+import { ApiError, artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
@@ -45,6 +45,9 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const [drawingOpen, setDrawingOpen] = useState(false);
   const [variantOpen, setVariantOpen] = useState(false);
   const [playingOriginal, setPlayingOriginal] = useState(false);
+  const [refreshingOriginal, setRefreshingOriginal] = useState(false);
+  const [refreshJob, setRefreshJob] = useState<string>();
+  const [refreshError, setRefreshError] = useState<string>();
   const [showScenarios, setShowScenarios] = useState(false);
   const [editingGrasp, setEditingGrasp] = useState<string | null>(null);
 
@@ -54,6 +57,30 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Reconstruction | undefined;
   const original = [...events].reverse().map(({ event }) => custom(event, "trajectory.ready"))
     .find((value) => value?.source_id && value.source_id === attachment?.artifact_id);
+  const refreshFailure = refreshError || (refreshJob && [...events].reverse().find(({ event }) =>
+    (event.metadata as { jobId?: string } | undefined)?.jobId === refreshJob && event.type === "RUN_ERROR")
+    ? copy.actionError : undefined);
+
+  async function toggleOriginal() {
+    if (!original) return;
+    if (playingOriginal) {
+      setPlayingOriginal(false);
+      return;
+    }
+    setPlayingOriginal(true);
+    if (original.motion_policy || (refreshJob && !refreshFailure) || refreshingOriginal) return;
+    setRefreshError(undefined);
+    setRefreshingOriginal(true);
+    try {
+      const result = await command(session, "refresh_reference", { artifact_id: original.artifact_id }, revision);
+      setRefreshJob(result.job_id);
+    } catch (error) {
+      setRefreshError(error instanceof ApiError && typeof error.detail === "string" ? error.detail : copy.actionError);
+    } finally {
+      setRefreshingOriginal(false);
+    }
+  }
+
   const binding = [...events].reverse().map(({ event }) => custom(event, "simulation.binding"))
     .find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as GraspBinding | undefined;
   const confirmed = [...events].reverse().map(({ event }) => custom(event, "simulation.binding.confirmed"))
@@ -121,7 +148,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         {face && <span>{copy.face} {face}</span>}
         {automaticJob && ["CUSTOM", "RUN_STARTED"].includes(automaticJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
-        {original && <button onClick={() => setPlayingOriginal(!playingOriginal)}>
+        {original && <button onClick={() => void toggleOriginal()}>
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
         {confirmed && original?.binding_id === confirmed.artifact_id && !draftGrasp &&
@@ -150,9 +177,12 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
           {comparisonOpen ? copy.closeComparison : copy.compare}
         </button>}
       </div>
-      {playingOriginal && original ? <Suspense fallback={<p>{copy.connect}</p>}>
-        <RobotPlayback key={original.artifact_id} session={session} artifactId={original.artifact_id} copy={copy} />
-      </Suspense> : drawingOpen && drawing ? <>
+      {playingOriginal && original ? original.motion_policy
+        ? <Suspense fallback={<p>{copy.connect}</p>}>
+          <RobotPlayback key={original.artifact_id} session={session} artifactId={original.artifact_id} copy={copy} />
+        </Suspense>
+        : refreshFailure ? <p role="alert">{refreshFailure}</p> : <p role="status">{copy.preparingSimulation}</p>
+      : drawingOpen && drawing ? <>
           {variant && <p>{variant.label} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} session={session} copy={copy}
             onSelect={(dimension) => onDimension(drawing, dimension)} />

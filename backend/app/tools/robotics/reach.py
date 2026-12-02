@@ -20,6 +20,16 @@ def arm_indices(model):
     return [model.joint(f"robot/{name}").qposadr[0] for name in ARM_NAMES]
 
 
+def nearest_arm_angles(model, goal, start):
+    """Choose equivalent revolute angles near the current posture within joint limits."""
+    limits = np.array([model.joint(f"robot/{name}").range for name in ARM_NAMES])
+    period = 2 * np.pi
+    turns = np.clip(np.round((start - goal) / period),
+                    np.ceil((limits[:, 0] - goal) / period),
+                    np.floor((limits[:, 1] - goal) / period))
+    return goal + period * turns
+
+
 def home_configuration(model):
     data = mujoco.MjData(model)
     key = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "robot/home")

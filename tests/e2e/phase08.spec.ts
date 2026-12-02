@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 test("the imported STEP renders on a rotatable canvas", async ({ page }) => {
@@ -16,4 +17,25 @@ test("the imported STEP renders on a rotatable canvas", async ({ page }) => {
   expect(after.equals(start)).toBe(false);
   await page.getByRole("button", { name: "Reset view" }).click();
   expect((await canvas.screenshot()).equals(start)).toBe(true);
+});
+
+test("drop a STEP anywhere in the conversation while keeping the compose draft", async ({ page }) => {
+  await page.goto("/");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  const draft = chat.getByRole("textbox", { name: "Describe the part change…" });
+  await draft.fill("Keep the original hole diameter");
+  const file = await readFile("fixtures/parts/housing/housing.step", "utf8");
+  const transfer = await page.evaluateHandle((contents) => {
+    const data = new DataTransfer();
+    data.items.add(new File([contents], "dropped-housing.step", { type: "model/step" }));
+    return data;
+  }, file);
+  const target = chat.getByRole("log");
+  await target.dispatchEvent("dragenter", { dataTransfer: transfer });
+  await expect(chat.getByRole("status")).toHaveText("Drop a STEP or photo here");
+  await target.dispatchEvent("drop", { dataTransfer: transfer });
+  await expect(chat.getByRole("status")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Workspace" })).toContainText("dropped-housing.step");
+  await expect(draft).toHaveValue("Keep the original hole diameter");
+  await expect(chat.getByLabel("Attach STEP or photo")).toHaveAttribute("type", "file");
 });

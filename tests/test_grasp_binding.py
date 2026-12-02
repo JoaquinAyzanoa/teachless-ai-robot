@@ -97,6 +97,13 @@ def test_confirming_corrected_faces_changes_robot_aperture_and_records_revision(
     assert playback["apertures_mm"]["close"] == pytest.approx(78, abs=.01)
     assert playback["grasp_transform"]["child"] == "part"
     assert result.events[-1]["value"]["binding_id"] == binding.id
+    refresh = {"kind": "refresh_reference", "command_id": "new-trajectory",
+               "revision_id": None, "payload": {"artifact_id": trajectory.id}}
+    assert client.post(commands, json=refresh).status_code == 202
+    replay = jobs.claim()
+    assert replay.operation == "simulate_reference"
+    assert replay.payload == {**payload, "grasp_faces": ["face-0", "face-1"]}
     with jobs.db.transaction() as conn:
         jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded", "value": {"artifact_id": "new-piece"}})
     assert send("stale", grasp_faces=["face-0", "face-1"]).status_code == 422
+    assert client.post(commands, json=refresh).status_code == 422

@@ -77,6 +77,7 @@ class RobotPolicy(Contract):
     fixture_retreat_mm: PositiveFloat
     corrected_tool_retreat_mm: PositiveFloat
     transfer_overhead_mm: PositiveFloat
+    empty_travel_headroom_mm: PositiveFloat
     max_contact_penetration_mm: PositiveFloat
     max_support_gap_mm: PositiveFloat
 
