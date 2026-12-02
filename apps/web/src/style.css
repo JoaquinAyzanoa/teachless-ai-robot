@@ -76,3 +76,6 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .graph-view { display: grid; gap: 12px; }
 .graph-canvas { height: min(58vh, 500px); min-height: 280px; background: var(--ice-blue); border-radius: 14px; }
 .graph-view pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.playback { display: grid; gap: 12px; }
+.playback .viewer { min-height: 480px; }
+.playback input[type=range] { flex: 1; }

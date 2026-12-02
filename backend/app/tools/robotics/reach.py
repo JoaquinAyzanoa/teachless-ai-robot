@@ -39,7 +39,7 @@ def tcp_pose(model, qpos):
     return site.xpos.copy() * 1000, Rotation.from_matrix(site.xmat.reshape(3, 3).copy())
 
 
-def solve_pose(model, xyz_mm, rotation, seed, *, max_steps=145):
+def solve_pose(model, xyz_mm, rotation, seed, *, max_steps=145, precise=False):
     if not (np.isfinite(xyz_mm).all() and -30 <= xyz_mm[2] <= 850 and np.linalg.norm(xyz_mm) < 950):
         raise ValueError("Point outside cell workspace")
     configuration = mink.Configuration(model, q=seed)
@@ -50,10 +50,11 @@ def solve_pose(model, xyz_mm, rotation, seed, *, max_steps=145):
     )
     task.set_target(transform)
     output = profile()
+    precision = 0.1 if precise else 1.0
     for _ in range(max_steps):
         error = task.compute_error(configuration)
-        if np.linalg.norm(error[:3]) * 1000 <= output.position_mm and (
-            np.linalg.norm(error[3:]) <= math.radians(output.angle_deg)
+        if np.linalg.norm(error[:3]) * 1000 <= output.position_mm * precision and (
+            np.linalg.norm(error[3:]) <= math.radians(output.angle_deg * precision)
         ):
             return configuration.q.copy()
         try:

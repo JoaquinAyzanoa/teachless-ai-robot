@@ -35,3 +35,13 @@ def transform_points(program, scenario, model, *, cell_frames=None):
             orientation = seat_rotation
         targets[point.point_id] = (position, orientation)
     return targets
+
+
+def fit_support(scenario, dimensions):
+    from itertools import product
+
+    pose = scenario.pose
+    outline = np.asarray(list(product(*[(0, value) for value in dimensions])))
+    z = -float(np.min(pose.rotation.apply(outline)[:, 2]))
+    updated = pose.model_copy(update={"xyz_mm": (*pose.xyz_mm[:2], z)})
+    return scenario.model_copy(update={"pose": updated})

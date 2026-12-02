@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { artifactUrl, type Attachment, type SessionEvent } from "../api/session";
+import { artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
@@ -8,6 +8,7 @@ import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingVie
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
 
+const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 const PointGraph = lazy(() => import("../evidence/PointGraph").then(({ PointGraph }) => ({ default: PointGraph })));
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
@@ -31,10 +32,14 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const [error, setError] = useState(false);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
+  const [playingOriginal, setPlayingOriginal] = useState(false);
+  const [support, setSupport] = useState("base0");
+  const [bindingError, setBindingError] = useState(false);
 
   useEffect(() => {
     setFace(null);
     setComparisonOpen(false);
+    setPlayingOriginal(false);
     setError(false);
     if (!meshId) return;
     const controller = new AbortController();
@@ -53,6 +58,10 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
   const reconstruction = events.map(({ event }) => custom(event, "cad.reconstructed"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Reconstruction | undefined;
+  const original = [...events].reverse().map(({ event }) => custom(event, "trajectory.ready"))
+    .find((value) => value?.source_id && value.source_id === attachment?.artifact_id);
+  const binding = [...events].reverse().map(({ event }) => custom(event, "simulation.binding"))
+    .find((value) => value?.source_id && value.source_id === attachment?.artifact_id);
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
   const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === drawingSource) as Drawing | undefined;
@@ -74,6 +83,9 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         <strong>{attachment.filename}</strong>
         <span>{copy.original} · {attachment.revision_id.slice(0, 15)}</span>
         {face && <span>{copy.face} {face}</span>}
+        {original && <button onClick={() => setPlayingOriginal(!playingOriginal)}>
+          {playingOriginal ? copy.showSource : copy.playOriginal}
+        </button>}
         {drawing && <button onClick={() => setDrawingOpen(!drawingOpen)}>
           {drawingOpen ? copy.showSource : copy.showDrawing}
         </button>}
@@ -81,7 +93,19 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
           {comparisonOpen ? copy.closeComparison : copy.compare}
         </button>}
       </div>
-      {drawingOpen && drawing ? <>
+      {binding && !original && <div className="actions">
+        <label>{copy.support}<select value={support} onChange={(event) => setSupport(event.target.value)}>
+          <option value="base0">{copy.base}</option><option value="left">{copy.leftSide}</option>
+          <option value="right">{copy.rightSide}</option>
+        </select></label>
+        <button onClick={() => void command(session, "simulate_reference", {
+          artifact_id: binding.artifact_id, support,
+        }, revision).catch(() => setBindingError(true))}>{copy.confirmSupport}</button>
+        {bindingError && <p role="alert">{copy.actionError}</p>}
+      </div>}
+      {playingOriginal && original ? <Suspense fallback={<p>{copy.connect}</p>}>
+        <RobotPlayback key={original.artifact_id} session={session} artifactId={original.artifact_id} copy={copy} />
+      </Suspense> : drawingOpen && drawing ? <>
           {variant && <p>{variant.label} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} session={session} copy={copy}
             onSelect={(dimension) => onDimension(drawing, dimension)} />

@@ -1,0 +1,48 @@
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from backend.app.infra.settings import ROOT
+from backend.app.tools.cell import scenarios
+from backend.app.tools.robotics.interpreter import interpret
+from backend.app.tools.robotics.reach import arm_indices, home_configuration
+from backend.app.tools.robotics.scene import model_for
+from backend.app.workflows.compile_candidate import candidate
+from backend.app.workflows.reference_playback import reference_rules
+
+
+@pytest.fixture
+def prepared():
+    if not (ROOT / "data/menagerie/revision").exists():
+        pytest.skip("Run scripts/setup-models")
+    return candidate("ref", "r1", reference_rules(), {"part.length": 100, "part.width": 40,
+                                                     "part.height": 16})[0]
+
+
+@pytest.mark.parametrize("scenario_id", ["A-base0", "B-left"])
+def test_reference_completes_grasp_place_and_return(prepared, scenario_id):
+    model = model_for(prepared.part_size_mm)
+    scenario = next(s for s in scenarios() if s.scenario_id == scenario_id)
+    trajectory = interpret(prepared, model, scenario)
+    assert trajectory.status == "passed", trajectory.diagnostic
+    carry = [step for step in trajectory.steps if step["mode"] == "attached"]
+    offsets = []
+    for step in carry:
+        delta = np.asarray(step["piece_mm"]) - np.asarray(step["tcp_mm"])
+        offsets.append(Rotation.from_quat(step["tcp_xyzw"]).inv().apply(delta))
+    assert len(offsets) > 2
+    assert np.max(abs(np.asarray(offsets) - offsets[0])) < 1e-6
+    seated = [step for step in trajectory.steps if step["mode"] == "seated"]
+    assert seated[-1]["piece_mm"] == pytest.approx((400, 200, 46), abs=.5)
+    assert seated[0]["piece_mm"] == seated[-1]["piece_mm"]
+    arm = arm_indices(model)
+    assert np.asarray(trajectory.steps[-1]["qpos"])[arm] == pytest.approx(home_configuration(model)[arm])
+
+
+def test_incompatible_aperture_prevents_lifting(prepared):
+    program = prepared.model_copy(update={"part_size_mm": (100, 91, 16)})
+    model = model_for(program.part_size_mm)
+    trajectory = interpret(program, model, scenarios()[0])
+    assert trajectory.status == "failed"
+    assert "aperture" in trajectory.diagnostic["reason"]
+    assert not any(step["mode"] == "attached" for step in trajectory.steps)

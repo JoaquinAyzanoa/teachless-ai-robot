@@ -14,6 +14,10 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "simulate_reference":
+        from backend.app.workflows.reference_playback import original_playback
+
+        return await original_playback(jobs, store, job)
     if job.operation == "compile_candidate":
         from backend.app.workflows.compile_candidate import compile_candidate
 

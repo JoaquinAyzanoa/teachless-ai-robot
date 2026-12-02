@@ -196,6 +196,24 @@ class Jobs:
             )
             if decision == "accept" and row["kind"] == "variant_drawing":
                 self.enqueue(conn, session_id, f"rules:{revision}", "discover_rules", {}, revision)
+            if decision == "accept" and row["kind"] == "original_drawing":
+                drawing = conn.execute(
+                    """SELECT json_extract(payload_json,'$.value') FROM events
+                       WHERE session_id=? AND json_extract(payload_json,'$.name')='drawing.ready'
+                       AND json_extract(payload_json,'$.value.revision_id')=?
+                       ORDER BY seq DESC LIMIT 1""", (session_id, revision),
+                ).fetchone()
+                if drawing:
+                    value = json.loads(drawing[0])
+                    sketch = conn.execute(
+                        """SELECT json_extract(payload_json,'$.value.source_id') FROM events
+                           WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
+                           AND json_extract(payload_json,'$.value.artifact_id')=?
+                           ORDER BY seq DESC LIMIT 1""", (session_id, value["source_id"]),
+                    ).fetchone()
+                    if sketch:
+                        self.enqueue(conn, session_id, f"original:{value['mesh_id']}", "simulate_reference",
+                                     {"artifact_id": value["mesh_id"], "source_id": sketch[0]}, revision)
             return updated
 
     def events(self, session_id, after=0, limit=100):

@@ -13,7 +13,7 @@ from backend.app.storage.artifacts import ArtifactStore
 router = APIRouter(prefix="/api/v1/sessions")
 MAX_BYTES = 24 * 1024 * 1024
 MIMES = {"step": "model/step", "png": "image/png", "jpeg": "image/jpeg",
-         "webp": "image/webp", "drawing": "image/svg+xml", "drawing_map": "application/json", "mesh": "application/json", "sketch": "application/json", "rule_proposals": "application/json", "rule_set": "application/json"}
+         "webp": "image/webp", "drawing": "image/svg+xml", "drawing_map": "application/json", "mesh": "application/json", "sketch": "application/json", "rule_proposals": "application/json", "rule_set": "application/json", "trajectory": "application/json"}
 
 
 def identify(path: Path) -> str:
