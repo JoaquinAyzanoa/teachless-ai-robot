@@ -12,6 +12,7 @@ from backend.app.domain.program import Action
 from backend.app.tools.cell import frames, profile, reference_program, robot_policy
 from backend.app.tools.robotics.clearance import Clearance
 from backend.app.tools.robotics.frames import seat_targets, transform_points
+from backend.app.tools.robotics.gripper import contacts_reached, joint_indices, set_aperture
 from backend.app.tools.robotics.joint_path import interpolate, path_between
 from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.reach import (
@@ -20,13 +21,7 @@ from backend.app.tools.robotics.reach import (
 from backend.app.tools.robotics.trajectory import Trajectory
 
 
-def joint_indices(model):
-    roles = ("driver", "spring_link", "follower", "coupler")
-    return [[model.joint(f"robot/gripper/{side}_{role}_joint").qposadr[0] for role in roles]
-            for side in ("left", "right")]
-
-
-def interpret(program, model, scenario, *, check=None, abort=None):
+def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
     data = mujoco.MjData(model)
     qpos = home_configuration(model)
     finger_joints = joint_indices(model)
@@ -35,7 +30,7 @@ def interpret(program, model, scenario, *, check=None, abort=None):
     policy = robot_policy()
     relative = frames()[scenario.pose.parent].compose(scenario.pose)
     piece_xyz, piece_rot = np.asarray(relative.xyz_mm), relative.rotation
-    targets = transform_points(program, scenario, model)
+    targets = transform_points(program, scenario, model, grasp=grasp)
     seat = frames()["seat"]
     attach_offset = None
     attach_rotation = None
@@ -54,22 +49,6 @@ def interpret(program, model, scenario, *, check=None, abort=None):
     def tcp():
         site = data.site(TCP)
         return site.xpos.copy() * 1000, Rotation.from_matrix(site.xmat.reshape(3, 3).copy())
-
-    def set_aperture(width):
-        direction = data.site(TCP).xmat.reshape(3, 3)[:, 1].copy()
-        lo, hi = 0.0, .8
-        for _ in range(18):
-            angle = (lo + hi) / 2
-            for indices in finger_joints:
-                qpos[indices] = [angle, angle, -angle, -angle]
-            update()
-            delta = data.geom("robot/gripper/right_pad1").xpos - data.geom("robot/gripper/left_pad1").xpos
-            gap = abs(delta @ direction) * 1000 - 8
-            if gap > width:
-                lo = angle
-            else:
-                hi = angle
-        return float(gap)
 
     def record(step, dt):
         nonlocal time, piece_xyz, piece_rot
@@ -190,7 +169,9 @@ def interpret(program, model, scenario, *, check=None, abort=None):
         for move in program.actions:
             if move.kind in ("open_gripper", "close_gripper"):
                 if move.kind == "close_gripper":
-                    width = program.part_size_mm[2 if scenario.orientation in ("left", "right") else 1]
+                    width = grasp.width_mm if grasp is not None else program.part_size_mm[
+                        2 if scenario.orientation in ("left", "right") else 1
+                    ]
                     if not policy.gripper_aperture_mm[0] <= width <= policy.gripper_aperture_mm[1]:
                         raise ValueError(f"Grasp width {width:.2f} mm outside gripper aperture")
                     position, rotation = tcp()
@@ -200,16 +181,6 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                     result.pose_errors["grasp"] = {"position_mm": error_mm, "angle_deg": degrees(error_rad)}
                     if error_mm > resolution.position_mm or error_rad > radians(resolution.angle_deg):
                         raise ValueError("Tool did not reach the grasp site")
-                    attach_offset = rotation.inv().apply(piece_xyz - position)
-                    attach_rotation = rotation.inv() * piece_rot
-                    result.grasp_transform = {
-                        "parent": "tcp", "child": "part", "xyz_mm": attach_offset.tolist(),
-                        "xyzw": attach_rotation.as_quat().tolist(),
-                    }
-                    targets.update(seat_targets(
-                        seat, attach_offset, attach_rotation, program.transfer_height_mm, policy,
-                    ))
-                    outcome = "attached"
                     aperture = width
                 elif attach_offset is not None:
                     error_mm = float(np.linalg.norm(piece_xyz - seat.xyz_mm))
@@ -222,10 +193,25 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                     aperture = policy.gripper_aperture_mm[1]
                 else:
                     aperture = policy.gripper_aperture_mm[1]
-                actual_aperture = set_aperture(aperture)
+                actual_aperture = set_aperture(data, qpos, finger_joints, aperture, update)
                 result.apertures_mm[move.id] = actual_aperture
                 if abs(aperture - actual_aperture) > policy.max_support_gap_mm:
                     raise ValueError("Gripper did not reach the commanded aperture")
+                if move.kind == "close_gripper":
+                    if grasp is not None:
+                        world_points = [relative.apply(point) for point in grasp.contact_points_mm]
+                        if not contacts_reached(model, data, world_points, policy.max_support_gap_mm):
+                            raise ValueError("Gripper did not contact both confirmed CAD faces")
+                    attach_offset = rotation.inv().apply(piece_xyz - position)
+                    attach_rotation = rotation.inv() * piece_rot
+                    result.grasp_transform = {
+                        "parent": "tcp", "child": "part", "xyz_mm": attach_offset.tolist(),
+                        "xyzw": attach_rotation.as_quat().tolist(),
+                    }
+                    targets.update(seat_targets(
+                        seat, attach_offset, attach_rotation, program.transfer_height_mm, policy,
+                    ))
+                    outcome = "attached"
                 record(move.id, .2)
                 continue
             position, orientation = targets[move.target]

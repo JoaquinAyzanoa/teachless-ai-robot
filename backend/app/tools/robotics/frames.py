@@ -2,10 +2,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from backend.app.tools.cell import frames, robot_policy
+from backend.app.tools.robotics.gripper import pad_contact_height
 from backend.app.tools.robotics.reach import home_configuration, tcp_pose
 
 
-def transform_points(program, scenario, model, *, cell_frames=None):
+def transform_points(program, scenario, model, *, cell_frames=None, grasp=None):
     policy = robot_policy()
     cell_frames = cell_frames or frames()
     tray = cell_frames[scenario.pose.parent]
@@ -17,7 +18,7 @@ def transform_points(program, scenario, model, *, cell_frames=None):
     elif scenario.orientation == "right" and scenario.tray_position == "A":
         rotation = Rotation.from_euler("z", 180, degrees=True) * rotation
     part_rotation = part.rotation
-    grasp = next(point for point in program.points if point.point_id == "grasp")
+    grasp_point = next(point for point in program.points if point.point_id == "grasp")
     targets = {}
     home, home_rotation = tcp_pose(model, home_configuration(model))
     for point in program.points:
@@ -33,10 +34,23 @@ def transform_points(program, scenario, model, *, cell_frames=None):
                     else policy.grasp_offset_base_mm
                 )
         elif point.frame_id == "tray":
-            grasp_xy = part.apply(grasp.xyz_mm)
+            grasp_xy = part.apply(grasp_point.xyz_mm)
             position = np.asarray([*grasp_xy[:2], tray.xyz_mm[2] + position[2]])
             orientation = rotation
         targets[point.point_id] = (position, orientation)
+    if grasp is not None:
+        first, second = [np.asarray(part.apply(point)) for point in grasp.contact_points_mm]
+        closing = (second - first) / grasp.width_mm
+        down = np.array([0, 0, -1.])
+        if closing @ rotation.as_matrix()[:, 1] < -1e-8:
+            closing = -closing
+        grip_rotation = Rotation.from_matrix(np.column_stack((np.cross(closing, down), closing, down)))
+        grip_position = (first + second) / 2 - down * pad_contact_height(model, grasp.width_mm)
+        approach = targets["tray_approach"][0][2]
+        approach_position = np.array([*grip_position[:2], max(approach, grip_position[2] + policy.transfer_overhead_mm)])
+        targets["grasp"] = grip_position, grip_rotation
+        targets["tray_approach"] = approach_position, grip_rotation
+
     grasp_position, grasp_rotation = targets["grasp"]
     offset = grasp_rotation.inv().apply(np.asarray(part.xyz_mm) - grasp_position)
     orientation = grasp_rotation.inv() * part.rotation

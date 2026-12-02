@@ -13,7 +13,8 @@ from backend.app.infra.settings import ServiceSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.jobs import Conflict, encode
 from backend.app.workflows.edit_selection import EditRequest
-from backend.app.workflows.reference_playback import BindingChoice
+from backend.app.workflows.reference_playback import BindingChoice, current_binding, selection_from
+from backend.app.tools.robotics.grasp_binding import SupportProposal
 from backend.app.workflows.release import ReleaseDecision, decide as decide_release
 from backend.app.workflows.validate_batch import SimulationCorrection
 
@@ -97,7 +98,12 @@ def command(session_id: str, value: Command):
                 payload = correction.model_dump(mode="json")
             case "simulate_reference":
                 choice = BindingChoice.model_validate(value.payload)
-                jobs.artifact(session_id, choice.artifact_id)
+                artifact = jobs.artifact(session_id, choice.artifact_id)
+                if artifact["kind"] != "mesh" or artifact["revision"] != choice.mesh_revision:
+                    raise Conflict("These faces belong to a different geometry revision")
+                proposal = current_binding(jobs, session_id, choice.artifact_id)
+                if choice.grasp_faces is not None:
+                    selection_from([SupportProposal.model_validate(p) for p in proposal.get("proposals", [])], choice)
                 payload = choice.model_dump(mode="json")
             case "correct_rule":
                 correction = CorrectRule.model_validate(value.payload)

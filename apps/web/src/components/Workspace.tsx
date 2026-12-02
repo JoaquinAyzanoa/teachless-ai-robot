@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
+import { artifactUrl, type Attachment, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
@@ -8,9 +8,11 @@ import type { EvidenceTarget } from "../evidence/PointGraph";
 import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
+import type { ConfirmedGrasp, GraspBinding } from "../viewer/GraspReview";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 const PointGraph = lazy(() => import("../evidence/PointGraph").then(({ PointGraph }) => ({ default: PointGraph })));
+const GraspReview = lazy(() => import("../viewer/GraspReview").then(({ GraspReview }) => ({ default: GraspReview })));
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
 export function Workspace({ copy, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence }: {
@@ -36,8 +38,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const [variantOpen, setVariantOpen] = useState(false);
   const [playingOriginal, setPlayingOriginal] = useState(false);
   const [showScenarios, setShowScenarios] = useState(false);
-  const [support, setSupport] = useState("base0");
-  const [bindingError, setBindingError] = useState(false);
+  const [editingGrasp, setEditingGrasp] = useState<string | null>(null);
 
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
@@ -46,7 +47,10 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const original = [...events].reverse().map(({ event }) => custom(event, "trajectory.ready"))
     .find((value) => value?.source_id && value.source_id === attachment?.artifact_id);
   const binding = [...events].reverse().map(({ event }) => custom(event, "simulation.binding"))
-    .find((value) => value?.source_id && value.source_id === attachment?.artifact_id);
+    .find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as GraspBinding | undefined;
+  const confirmed = [...events].reverse().map(({ event }) => custom(event, "simulation.binding.confirmed"))
+    .find((value) => value?.mesh_id === binding?.artifact_id) as ConfirmedGrasp | undefined;
+  const draftGrasp = Boolean(binding && (!original || editingGrasp === original.artifact_id));
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
   const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === drawingSource) as Drawing | undefined;
@@ -61,7 +65,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
-  const meshId = variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
+  const meshId = draftGrasp && !drawingOpen && !comparisonOpen && !variantOpen && binding ? binding.artifact_id
+    : variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
   useEffect(() => {
     setFace(null);
     setError(false);
@@ -102,6 +107,15 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         {original && <button onClick={() => setPlayingOriginal(!playingOriginal)}>
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
+        {confirmed && original?.binding_id === confirmed.artifact_id && !draftGrasp &&
+          <span role="status">{copy.graspConfirmed} · {confirmed.grasp_faces.join(" / ")}</span>}
+        {binding && original && !draftGrasp && <button onClick={() => {
+          setPlayingOriginal(false);
+          setDrawingOpen(false);
+          setComparisonOpen(false);
+          setVariantOpen(false);
+          setEditingGrasp(original.artifact_id);
+        }}>{copy.editGraspFaces}</button>}
         {variant && <button onClick={() => {
           setVariantOpen(!variantOpen);
           setDrawingOpen(false);
@@ -119,16 +133,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
           {comparisonOpen ? copy.closeComparison : copy.compare}
         </button>}
       </div>
-      {binding && !original && <div className="actions">
-        <label>{copy.support}<select value={support} onChange={(event) => setSupport(event.target.value)}>
-          <option value="base0">{copy.base}</option><option value="left">{copy.leftSide}</option>
-          <option value="right">{copy.rightSide}</option>
-        </select></label>
-        <button onClick={() => void command(session, "simulate_reference", {
-          artifact_id: binding.artifact_id, support,
-        }, revision).catch(() => setBindingError(true))}>{copy.confirmSupport}</button>
-        {bindingError && <p role="alert">{copy.actionError}</p>}
-      </div>}
       {playingOriginal && original ? <Suspense fallback={<p>{copy.connect}</p>}>
         <RobotPlayback key={original.artifact_id} session={session} artifactId={original.artifact_id} copy={copy} />
       </Suspense> : drawingOpen && drawing ? <>
@@ -138,7 +142,11 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         </>
         : comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />
         : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
-          <PartViewer data={model} copy={copy} onFace={setFace} />
+          {draftGrasp && binding && meshId === binding.artifact_id
+            ? <GraspReview key={`${binding.artifact_id}:${binding.proposals ? "ready" : "legacy"}`}
+              binding={binding} confirmed={confirmed} model={model} copy={copy} session={session}
+              revision={revision} events={events} />
+            : <PartViewer data={model} copy={copy} onFace={setFace} />}
         </Suspense>
         : sketch ? <SketchOverlay sketch={sketch} session={session} fieldId={sketchFocus} copy={copy} />
         : <div className="canvas">

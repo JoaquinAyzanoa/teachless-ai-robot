@@ -1,11 +1,13 @@
 import asyncio
 import hashlib
 import json
-from typing import Literal
+from pydantic import model_validator
 
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.infra.settings import ROOT
-from backend.app.tools.cell import scenarios
+from backend.app.tools.cell import PartBinding, scenarios
+from backend.app.tools.robotics.frames import fit_support
+from backend.app.tools.robotics.grasp_binding import Support, propose_grasps
 from backend.app.tools.robotics.interpreter import interpret
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.trajectory import serialize_playback
@@ -15,7 +17,17 @@ from backend.app.workflows.publish import Publication
 
 class BindingChoice(Contract):
     artifact_id: Identifier
-    support: Literal["base0", "left", "right"]
+    mesh_revision: Identifier
+    support: Support | None = None
+    grasp_faces: tuple[Identifier, Identifier] | None = None
+
+    @model_validator(mode="after")
+    def complete_pair(self):
+        if (self.support is None) != (self.grasp_faces is None):
+            raise ValueError("Confirm the support and both grasp faces")
+        if self.grasp_faces is not None and len(set(self.grasp_faces)) != 2:
+            raise ValueError("Choose two distinct grasp faces")
+        return self
 
 
 def reference_rules():
@@ -32,12 +44,45 @@ def reference_rules():
     ]
 
 
-def simulate_reference(size, revision, scenario, mesh=None):
+def simulate_reference(size, revision, scenario, mesh=None, grasp=None):
     part = dict(zip(("part.length", "part.width", "part.height"), size, strict=True))
     program, _, _ = candidate("original-program-r1", revision, reference_rules(), part)
     model = model_for(size)
-    result = interpret(program, model, scenario)
-    return serialize_playback(model, result, mesh)
+    result = interpret(program, model, scenario, grasp=grasp)
+    playback = serialize_playback(model, result, mesh)
+    if grasp is not None:
+        playback["grasp"] = grasp.model_dump(mode="json")
+        playback["grasp_transform"] = result.grasp_transform
+        playback["apertures_mm"] = result.apertures_mm
+    return playback
+
+
+def current_binding(jobs, session_id, mesh_id):
+    with jobs.db.connect() as conn:
+        last_source = conn.execute(
+            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='artifact.uploaded'
+               ORDER BY seq DESC LIMIT 1""", (session_id,),
+        ).fetchone()
+        last_proposal = conn.execute(
+            """SELECT json_extract(payload_json,'$.value') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='simulation.binding'
+               AND json_extract(payload_json,'$.value.source_id')=?
+               ORDER BY seq DESC LIMIT 1""", (session_id, last_source[0] if last_source else None),
+        ).fetchone()
+    if last_proposal:
+        proposal = json.loads(last_proposal[0])
+        if proposal["artifact_id"] == mesh_id:
+            return proposal
+    raise ValueError("This grasp selection belongs to a previous attachment")
+
+
+def selection_from(proposals, choice):
+    proposal = next((item for item in proposals if item.support == choice.support), None)
+    grasp = next((pair for pair in proposal.pairs if set(pair.faces) == set(choice.grasp_faces)), None) if proposal else None
+    if grasp is None:
+        raise ValueError("Select opposing grasp faces compatible with this support and gripper aperture")
+    return proposal, grasp
 
 
 async def original_playback(jobs, store, job):
@@ -45,43 +90,58 @@ async def original_playback(jobs, store, job):
     if mesh["kind"] != "mesh":
         raise ValueError("Original playback requires a measured mesh")
     source_id = job.payload.get("source_id")
+    choice = None
     if not source_id:
-        with jobs.db.connect() as conn:
-            event = conn.execute(
-                """SELECT json_extract(payload_json,'$.value.source_id') FROM events
-                WHERE session_id=? AND json_extract(payload_json,'$.value.artifact_id')=?
-                AND json_extract(payload_json,'$.name')='simulation.binding'""",
-                (job.session_id, mesh["id"]),
-            ).fetchone()
-        if event is None:
-            raise ValueError("Confirm the proposed support for the original piece")
-        source_id = event[0]
+        choice = BindingChoice.model_validate(job.payload)
+        if mesh["revision"] != choice.mesh_revision:
+            raise ValueError("These faces belong to a different geometry revision")
+        source_id = current_binding(jobs, job.session_id, mesh["id"])["source_id"]
     source = jobs.artifact(job.session_id, source_id)
     prepared = ROOT / "fixtures/parts/housing/housing.step"
     with prepared.open("rb") as stream:
         known = source["kind"] == "step" and hashlib.file_digest(stream, "sha256").hexdigest() == source["digest"]
-    support = job.payload.get("support")
-    if not known and not support:
-        return Publication(events=(
-            {"type": "CUSTOM", "name": "simulation.binding", "value": {
-                "artifact_id": mesh["id"], "source_id": source["id"], "revision_id": mesh["revision"],
-                "options": ["base0", "left", "right"],
-            }},
-        ))
+
     geometry = json.loads(store.path(mesh["path"]).read_bytes())
     low, high = geometry["bounds_mm"]
-    size = [b - a for a, b in zip(low, high)]
-    scenario = next(s for s in scenarios() if s.scenario_id == f"A-{support or 'base0'}")
-    from backend.app.tools.robotics.frames import fit_support
+    size = [b - a for a, b in zip(low, high, strict=True)]
+    support = choice.support if choice else None
+    grasp = None
+    details = ()
+    artifacts = ()
+    if not known:
+        proposals = await asyncio.to_thread(propose_grasps, geometry)
+        if support is None:
+            return Publication(events=(
+                {"type": "CUSTOM", "name": "simulation.binding", "value": {
+                    "artifact_id": mesh["id"], "source_id": source["id"], "revision_id": mesh["revision"],
+                    "proposals": [value.model_dump(mode="json") for value in proposals],
+                }},
+            ))
+        proposal, grasp = selection_from(proposals, choice)
 
-    scenario = fit_support(scenario, size)
-    trajectory = await asyncio.to_thread(simulate_reference, size, mesh["revision"], scenario, geometry)
+    scenario = fit_support(next(s for s in scenarios() if s.scenario_id == f"A-{support or 'base0'}"), size)
+    trajectory = await asyncio.to_thread(simulate_reference, size, mesh["revision"], scenario, geometry, grasp)
+    if grasp is not None:
+        current_binding(jobs, job.session_id, mesh["id"])
+        binding = PartBinding(
+            revision_id=mesh["revision"], support_faces=proposal.support_faces,
+            grasp_faces=grasp.faces, part_frame=scenario.pose, confirmed=True,
+        )
+        value = {"mesh_id": mesh["id"], "source_id": source_id, "support": support,
+                 **binding.model_dump(mode="json"), "grasp": grasp.model_dump(mode="json")}
+        binding_path = store.attempt_dir(job.id, job.attempt) / "grasp-binding.json"
+        binding_path.write_text(json.dumps(value, allow_nan=False))
+        binding_file = store.seal(binding_path, mesh["revision"], "part_binding")
+        artifacts = (binding_file,)
+        details = ({"type": "CUSTOM", "name": "simulation.binding.confirmed",
+                    "value": {**value, "artifact_id": binding_file.id}},)
     output = store.attempt_dir(job.id, job.attempt) / "original-trajectory.json"
     output.write_text(json.dumps(trajectory, allow_nan=False, separators=(",", ":")))
     file = store.seal(output, mesh["revision"], "trajectory")
-    return Publication((file,), events=(
+    return Publication((*artifacts, file), events=(*details,
         {"type": "CUSTOM", "name": "trajectory.ready", "value": {
             "artifact_id": file.id, "source_id": source["id"], "revision_id": mesh["revision"],
             "status": trajectory["status"], "diagnostic": trajectory["diagnostic"],
+            "binding_id": artifacts[0].id if artifacts else None,
         }},
     ))
