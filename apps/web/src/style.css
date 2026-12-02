@@ -103,6 +103,8 @@ label { display: grid; gap: 5px; }
 .fileButton input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .fileButton:focus-within { outline: 2px solid var(--focus); }
 .workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; overflow: auto; }
+.workspace-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.workspace-actions { margin-inline-start: auto; justify-content: flex-end; min-width: 0; }
 .canvas { display: grid; place-content: center; text-align: center; color: var(--secondary); background: var(--ice-blue); border-radius: 14px; min-height: 250px; overflow: hidden; }
 .canvas img { object-fit: contain; max-width: 100%; max-height: 65vh; }
 .error, [role=alert] { color: var(--error); }

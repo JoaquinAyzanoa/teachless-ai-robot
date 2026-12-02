@@ -143,12 +143,35 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
 
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
-    <div className="actions">
+    <header className="workspace-header">
       <h2>{copy.workspace}</h2>
-      {program && <button aria-pressed={showScenarios} onClick={() => setShowScenarios(!showScenarios)}>
-        {showScenarios ? copy.showSource : copy.scenarios}
-      </button>}
-    </div>
+      <div className="actions workspace-actions">
+        {program && <button aria-pressed={showScenarios} onClick={() => setShowScenarios(!showScenarios)}>
+          {showScenarios ? copy.showSource : copy.scenarios}
+        </button>}
+        {attachment && !evidence && !(showScenarios && program) && <>
+          {canPlayOriginal && <button onClick={() => void toggleOriginal()}>
+            {playingOriginal ? copy.showSource : copy.playOriginal}
+          </button>}
+          {variant && <button onClick={() => {
+            setVariantOpen(!variantOpen);
+            setDrawingOpen(false);
+            setPlayingOriginal(false);
+            setComparisonOpen(false);
+          }}>{variantOpen ? copy.showSource : copy.showVariant}</button>}
+          {drawing && <button onClick={() => {
+            setDrawingOpen(!drawingOpen);
+            setPlayingOriginal(false);
+            setComparisonOpen(false);
+          }}>
+            {drawingOpen ? copy.showSource : copy.showDrawing}
+          </button>}
+          {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>
+            {comparisonOpen ? copy.closeComparison : copy.compare}
+          </button>}
+        </>}
+      </div>
+    </header>
     {evidence ? <div>
       <button onClick={closeEvidence}>{copy.closeEvidence}</button>
       <Suspense fallback={<p>{copy.evidencePending}</p>}>
@@ -163,25 +186,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         {step && model && !showAdvanced && <span>{copy.stepPreviewOnly}</span>}
         {step && !originalDrawing && drawingJob && ["CUSTOM", "RUN_STARTED"].includes(drawingJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
-        {canPlayOriginal && <button onClick={() => void toggleOriginal()}>
-          {playingOriginal ? copy.showSource : copy.playOriginal}
-        </button>}
-        {variant && <button onClick={() => {
-          setVariantOpen(!variantOpen);
-          setDrawingOpen(false);
-          setPlayingOriginal(false);
-          setComparisonOpen(false);
-        }}>{variantOpen ? copy.showSource : copy.showVariant}</button>}
-        {drawing && <button onClick={() => {
-          setDrawingOpen(!drawingOpen);
-          setPlayingOriginal(false);
-          setComparisonOpen(false);
-        }}>
-          {drawingOpen ? copy.showSource : copy.showDrawing}
-        </button>}
-        {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>
-          {comparisonOpen ? copy.closeComparison : copy.compare}
-        </button>}
       </div>
       {playingOriginal ? reference
         ? <ScenarioGrid copy={copy} session={session} originalResults={reference.results} />
