@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from backend.app.domain.grasp import GraspPair
 from backend.app.infra.settings import ROOT
 from backend.app.tools.cell import frames, scenarios
 from backend.app.tools.robotics.interpreter import interpret
@@ -49,6 +50,19 @@ def test_incompatible_aperture_prevents_lifting(prepared):
     trajectory = interpret(program, model, scenarios()[0])
     assert trajectory.status == "failed"
     assert "aperture" in trajectory.diagnostic["reason"]
+    assert not any(step["mode"] == "attached" for step in trajectory.steps)
+
+
+def test_unilateral_contact_stops_closure_without_lifting(prepared):
+    program = prepared.model_copy(update={"gripper_control": "bilateral-contact"})
+    model = model_for(program.part_size_mm)
+    model.geom("piece_body").pos[1] += .003
+    grasp = GraspPair(faces=("near", "far"), width_mm=40, contact_points_mm=((50, 0, 12), (50, 40, 12)))
+    trajectory = interpret(program, model, scenarios()[0], grasp=grasp)
+    assert trajectory.status == "failed"
+    assert trajectory.diagnostic["step"] == "close"
+    assert trajectory.diagnostic["reason"] == "grasp contact missing"
+    assert trajectory.pad_gaps_mm is None and trajectory.grasp_transform is None
     assert not any(step["mode"] == "attached" for step in trajectory.steps)
 
 

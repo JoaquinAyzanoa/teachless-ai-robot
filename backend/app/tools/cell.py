@@ -43,7 +43,7 @@ class Catalog(Contract):
 class Scenario(Contract):
     scenario_id: Identifier
     tray_position: Literal["A", "B"]
-    orientation: Literal["base0", "base90", "left", "right"]
+    orientation: Literal["base0", "base90", "left", "right", "preview"]
     support_face: Identifier
     pose: Pose
 
@@ -110,7 +110,9 @@ def scenarios() -> tuple[Scenario, ...]:
     values = TypeAdapter(tuple[Scenario, ...]).validate_json(
         (FIXTURE_DIR / "scenarios.json").read_bytes()
     )
-    if len(values) != 8 or len({value.scenario_id for value in values}) != 8:
+    if len({(value.tray_position, value.orientation) for value in values}) != 8 or len(values) != 8 or any(
+        value.orientation == "preview" for value in values
+    ):
         raise ValueError("The reference cell requires exactly eight distinct scenarios")
     return values
 

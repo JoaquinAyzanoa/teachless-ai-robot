@@ -134,11 +134,14 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
   if (rules) return { seq, kind: "stage", label: copy.analyzeRules, actor: "rules",
     detail: [`${copy.historyExamples} · ${rules.program_count}`] };
 
-  const scenario = custom(event, "reference.simulating") ?? custom(event, "simulation.progress") ??
-    custom(event, "release.replaying");
+  const scenario = custom(event, "simulation.progress") ?? custom(event, "release.replaying");
   if (scenario?.scenario_id) return { seq, kind: "scenario", label: scenarioLabel(scenario.scenario_id, copy), actor: "simulator",
     outcome: scenario.status === "failed" ? "failed" : scenario.status === "inconclusive" ? "inconclusive" : "completed",
     detail: scenario.reason ? [simulationReason(scenario.reason, copy)] : undefined };
+
+  const original = custom(event, "reference.simulated")?.results?.[0];
+  if (original) return { seq, kind: "output", label: copy.originalSimulation, actor: "simulator",
+    detail: original.pad_gaps_mm ? [copy.bilateralContact] : undefined };
 
   const drawing = custom(event, "drawing.ready");
   if (drawing) return { seq, kind: "output", label: copy.reviewReady, actor: "cad" };
@@ -203,11 +206,10 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
     const cancel = custom(event, "job.cancel");
     if (cancel) state.state = cancel.state === "cancelled" ? "cancelled" : "cancelling";
 
-    const pulse = custom(event, "reference.simulating") ?? custom(event, "simulation.progress") ??
-      custom(event, "release.replaying");
+    const pulse = custom(event, "simulation.progress") ?? custom(event, "release.replaying");
     if (pulse) state.progress = { finished: pulse.finished, passed: pulse.passed };
 
-    const report = custom(event, "reference.simulated") ?? custom(event, "simulation.completed");
+    const report = custom(event, "simulation.completed");
     if (Array.isArray(report?.results)) {
       state.progress = { finished: report.results.length,
         passed: report.results.filter((result: { status: string }) => result.status === "passed").length };

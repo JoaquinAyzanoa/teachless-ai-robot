@@ -360,6 +360,19 @@
       "default": null,
       "title": "Grasp Supports"
     },
+    "gripper_control": {
+      "anyOf": [
+        {
+          "const": "bilateral-contact",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gripper Control"
+    },
     "id": {
       "maxLength": 128,
       "minLength": 1,

@@ -222,6 +222,7 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .playback .viewer { min-height: 480px; }
 .playback input[type=range] { flex: 1; }
 .simulation-grid { display: grid; align-content: start; gap: 12px; }
+.original-simulation-summary { display: flex; flex-wrap: wrap; gap: 5px 16px; color: var(--secondary); font-size: .82rem; }
 .scenario-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .scenario-card { display: grid; position: relative; gap: 8px; text-align: left; min-height: 82px; padding: 12px; border-radius: 14px; }
 .scenario-card > b { padding-right: 16px; }

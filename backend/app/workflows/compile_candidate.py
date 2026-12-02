@@ -199,7 +199,7 @@ async def compile_candidate(jobs, store, job):
         grasp_x = next(point.xyz_mm[0] for point in program.points if point.point_id == "grasp")
         jobs.stage(job, "plan_grasps")
         supports = await asyncio.to_thread(propose_grasps, mesh, grasp_x_mm=grasp_x)
-        program = program.model_copy(update={"grasp_supports": supports})
+        program = program.model_copy(update={"grasp_supports": supports, "gripper_control": "bilateral-contact"})
     if pending:
         return Publication(events=(
             {"type": "CUSTOM", "name": "candidate.pending", "value": {

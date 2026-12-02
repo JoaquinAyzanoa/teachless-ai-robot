@@ -140,7 +140,7 @@ export function App() {
       <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus}
         onEvidence={(target) => setEvidence({ target, attachmentId: attachment?.artifact_id })}
         selected={dimension?.drawing.revision_id === revision && dimension?.attachmentId === attachment?.artifact_id ? dimension : null} />
-      <Workspace key={attachment?.artifact_id ?? "empty"} copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
+      <Workspace key={attachment?.artifact_id ?? "empty"} copy={copy} locale={locale} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
         evidence={evidence?.attachmentId === attachment?.artifact_id ? evidence?.target ?? null : null} closeEvidence={() => setEvidence(null)}
         onDimension={(drawing, dimension) => setDimension({ drawing, dimension, attachmentId: attachment?.artifact_id })} />
     </main> : <main className="startup">

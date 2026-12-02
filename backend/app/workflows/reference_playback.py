@@ -3,10 +3,15 @@
 import asyncio
 import json
 from dataclasses import replace
+from random import Random
 from threading import Event
+
+import numpy as np
+from scipy.spatial.transform import Rotation
 
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.tools.cell import scenarios
+from backend.app.tools.robotics.frames import fit_support
 from backend.app.tools.robotics.grasp_binding import propose_grasps
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario
@@ -68,6 +73,18 @@ def reference_rules():
 
 
 
+def preview_scenario(source_id, size):
+    base = scenarios()[0]
+    random = Random(source_id)
+    yaw_deg = random.choice((-1, 1)) * random.uniform(6, 12)
+    rotation = Rotation.from_euler("z", yaw_deg, degrees=True) * base.pose.rotation
+    center = np.asarray(size) / 2
+    origin = np.asarray(base.pose.apply(center)) - rotation.apply(center)
+    pose = base.pose.model_copy(update={"xyz_mm": tuple(origin), "xyzw": tuple(rotation.as_quat())})
+    scenario = base.model_copy(update={"scenario_id": f"{base.tray_position}-preview", "orientation": "preview", "pose": pose})
+    return fit_support(scenario, size), yaw_deg
+
+
 async def prepare_step_simulation(jobs, store, job):
     source_id = job.payload["artifact_id"]
     with jobs.db.connect() as conn:
@@ -101,7 +118,8 @@ async def original_playback(jobs, store, job):
             """SELECT 1 FROM events WHERE session_id=?
                AND json_extract(payload_json,'$.name')='reference.simulated'
                AND json_extract(payload_json,'$.value.source_id')=?
-               AND json_extract(payload_json,'$.value.revision_id')=? LIMIT 1""",
+               AND json_extract(payload_json,'$.value.revision_id')=?
+               AND json_array_length(payload_json,'$.value.results')=1 LIMIT 1""",
             (job.session_id, source_id, mesh["revision"]),
         ).fetchone():
             return Publication()
@@ -112,37 +130,25 @@ async def original_playback(jobs, store, job):
     program, _, _ = candidate("original-program-r1", mesh["revision"], reference_rules(), part)
     jobs.stage(job, "plan_grasps")
     supports = await asyncio.to_thread(propose_grasps, geometry, grasp_x_mm=size[0] / 2)
-    program = program.model_copy(update={"grasp_supports": supports, "transfer_height_mm": 250})
+    program = program.model_copy(update={"grasp_supports": supports, "transfer_height_mm": 250,
+                                         "gripper_control": "bilateral-contact"})
     model = model_for(size)
     directory = store.attempt_dir(job.id, job.attempt)
     cancelled = Event()
-    files, rows = [], []
+    scenario, yaw_deg = preview_scenario(source_id, size)
     try:
         jobs.stage(job, "run_original")
-        for scenario in scenarios():
-            with jobs.db.connect() as conn:
-                if jobs.latest_upload(conn, job.session_id) != source_id:
-                    return Publication()
-            trace, row = await asyncio.to_thread(
-                run_scenario, program, model, scenario, abort=cancelled.is_set,
-            )
-            playback = await asyncio.to_thread(serialize_playback, model, trace, geometry)
-            path = directory / f"{scenario.scenario_id}.json"
-            path.write_text(json.dumps(playback, allow_nan=False, separators=(",", ":")))
-            item = store.seal(path, mesh["revision"], "trajectory")
-            files.append(item)
-            rows.append({**row, "trajectory": item.id})
-            jobs.progress(job, {"type": "CUSTOM", "name": "reference.simulating", "value": {
-                "source_id": source_id, "finished": len(rows),
-                "passed": sum(item["status"] == "passed" for item in rows),
-                "scenario_id": scenario.scenario_id, "status": row["status"],
-                "reason": (row["diagnostic"] or {}).get("reason"),
-            }})
+        trace, row = await asyncio.to_thread(run_scenario, program, model, scenario, abort=cancelled.is_set)
+        playback = await asyncio.to_thread(serialize_playback, model, trace, geometry)
     except asyncio.CancelledError:
         cancelled.set()
         raise
-    return Publication(tuple(files), events=(
+    path = directory / "original-preview.json"
+    path.write_text(json.dumps(playback, allow_nan=False, separators=(",", ":")))
+    item = store.seal(path, mesh["revision"], "trajectory")
+    row.update(trajectory=item.id, initial_pose=scenario.pose.model_dump(mode="json"), yaw_deg=yaw_deg)
+    return Publication((item,), events=(
         {"type": "CUSTOM", "name": "reference.simulated", "value": {
-            "source_id": source_id, "revision_id": mesh["revision"], "results": rows,
+            "source_id": source_id, "revision_id": mesh["revision"], "results": [row],
         }},
     ))

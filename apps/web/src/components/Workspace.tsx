@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
+import { artifactUrl, command, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings, unattendedDrawings } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
-import { ScenarioGrid, type Batch, type Result } from "../simulation/ScenarioGrid";
+import { OriginalPlayback, ScenarioGrid, type Batch, type Result } from "../simulation/ScenarioGrid";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
@@ -24,8 +24,8 @@ function latestJobEvent(events: SessionEvent[], operation: string, artifactId: s
     ["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type))?.event ?? queued?.event : undefined;
 }
 
-export function Workspace({ copy, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence }: {
-  copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
+export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence }: {
+  copy: Copy; locale: Locale; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
   evidence: EvidenceTarget | null; closeEvidence: () => void;
   onDimension: (drawing: Drawing, dimension: Dimension) => void;
 }) {
@@ -71,8 +71,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const reference = showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "reference.simulated"))
     .find((value) => resultIsForAttachment(value) &&
       (step || value.revision_id === originalDrawing?.revision_id)) as { results: Result[] } | undefined : undefined;
-  const referenceProgress = [...attachmentEvents].reverse().map(({ event }) => custom(event, "reference.simulating"))
-    .find(resultIsForAttachment) as { finished: number } | undefined;
+  const originalResult = reference?.results.find((result) => result.status === "passed") ?? reference?.results[0];
   const referenceJob = step
     ? latestJobEvent(events, "prepare_step_simulation", attachment?.artifact_id)
     : originalDrawing && latestJobEvent(events, "simulate_reference", originalDrawing.mesh_id);
@@ -115,7 +114,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   useEffect(() => {
     if (!automaticDrawingId) return;
     setDrawingOpen(true);
-    setPlayingOriginal(false);
     setComparisonOpen(false);
   }, [automaticDrawingId]);
   const program = [...attachmentEvents].reverse().map(({ event }) => custom(event, "candidate.ready"))
@@ -160,11 +158,11 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
             setComparisonOpen(false);
           }}>{variantOpen ? copy.showSource : copy.showVariant}</button>}
           {drawing && <button onClick={() => {
-            setDrawingOpen(!drawingOpen);
+            setDrawingOpen(playingOriginal || !drawingOpen);
             setPlayingOriginal(false);
             setComparisonOpen(false);
           }}>
-            {drawingOpen ? copy.showSource : copy.showDrawing}
+            {drawingOpen && !playingOriginal ? copy.showSource : copy.showDrawing}
           </button>}
           {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>
             {comparisonOpen ? copy.closeComparison : copy.compare}
@@ -186,10 +184,10 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         {step && !originalDrawing && drawingJob && ["CUSTOM", "RUN_STARTED"].includes(drawingJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
       </div>
-      {playingOriginal ? reference
-        ? <ScenarioGrid copy={copy} session={session} originalResults={reference.results} />
+      {playingOriginal ? originalResult
+        ? <OriginalPlayback copy={copy} session={session} result={originalResult} locale={locale} />
         : refreshFailure ? <p role="alert">{copy.actionError}</p>
-          : <p role="status">{copy.preparingSimulation}{referenceProgress && ` · ${referenceProgress.finished}/8`}</p>
+          : <p role="status">{copy.preparingSimulation}</p>
       : drawingOpen && drawing ? <>
           {variant && <p>{dimensionLabel(variant.label)} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}

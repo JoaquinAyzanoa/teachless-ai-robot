@@ -150,6 +150,7 @@ def run_scenario(program, model, scenario, *, abort=None):
         "closest_geometries": check.clearance.closest, "closest_time": check.clearance.closest_time,
         "pose_errors": result.pose_errors, "apertures_mm": result.apertures_mm,
         "grasp_transform": result.grasp_transform,
+        **({"pad_gaps_mm": result.pad_gaps_mm} if result.pad_gaps_mm is not None else {}),
         **({"grasp": pair.model_dump(mode="json") if pair else None} if automatic else {}),
     }
 

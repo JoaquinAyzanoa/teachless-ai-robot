@@ -128,10 +128,12 @@ class Clearance:
         return None
 
     def grasp_contact(self, data, step):
-        for side in self.pads:
-            gap = min((signed_distance_mm(self.model, data, pad, part)[0]
-                       for pad in side for part in self.piece), default=30)
+        for gap in self.grasp_gaps_mm(data):
             if gap > self.policy.max_support_gap_mm:
                 return {"reason": "grasp contact missing", "step": step["step"],
                         "time": step["t"], "distance_mm": gap}
         return None
+
+    def grasp_gaps_mm(self, data):
+        return tuple(min((signed_distance_mm(self.model, data, pad, part)[0]
+                          for pad in side for part in self.piece), default=30.0) for side in self.pads)

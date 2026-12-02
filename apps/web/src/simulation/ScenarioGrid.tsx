@@ -9,6 +9,9 @@ export type Result = {
   scenario_id: string; status: "passed" | "failed" | "inconclusive"; trajectory: string;
   diagnostic?: { reason: string; step: string; time: number; geometries?: string[] };
   grasp?: { width_mm: number } | null;
+  pad_gaps_mm?: [number, number];
+  apertures_mm?: { close?: number };
+  yaw_deg?: number;
 };
 export type Batch = {
   artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
@@ -18,14 +21,29 @@ export type Batch = {
 
 const IDS = ["A-base0", "A-base90", "A-left", "A-right", "B-base0", "B-base90", "B-left", "B-right"];
 
-export function ScenarioGrid({ batch, session, copy, progress, originalResults }: {
-  originalResults?: Result[]; batch?: Batch; session: string; copy: Copy; progress?: { finished: number; passed: number };
+export function OriginalPlayback({ result, session, copy, locale }: {
+  result: Result; session: string; copy: Copy; locale: string;
+}) {
+  const measured = result.apertures_mm?.close ?? result.grasp?.width_mm;
+  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  return <section className="simulation-grid" aria-label={copy.originalSimulation}>
+    <div className="original-simulation-summary">
+      {result.yaw_deg != null && <span>{copy.initialRotation} · {format.format(result.yaw_deg)}°</span>}
+      {result.pad_gaps_mm && <span>{copy.bilateralContact}</span>}
+      {measured != null && <span>{copy.graspWidth} · {format.format(measured)} mm</span>}
+    </div>
+    <Suspense fallback={<p>{copy.connect}</p>}>
+      <RobotPlayback key={result.trajectory} session={session} artifactId={result.trajectory} copy={copy} />
+    </Suspense>
+  </section>;
+}
+
+export function ScenarioGrid({ batch, session, copy, progress }: {
+  batch?: Batch; session: string; copy: Copy; progress?: { finished: number; passed: number };
 }) {
   const [selectedId, setSelectedId] = useState<string>();
-  const results = originalResults ?? batch?.results ?? [];
-  const firstOriginal = originalResults?.find((result) => result.status === "passed") ?? originalResults?.[0];
-  const detail = results.find((result) => result.scenario_id === selectedId) ?? firstOriginal;
-  const title = originalResults ? copy.originalSimulation : copy.scenarios;
+  const results = batch?.results ?? [];
+  const detail = results.find((result) => result.scenario_id === selectedId);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -42,8 +60,8 @@ export function ScenarioGrid({ batch, session, copy, progress, originalResults }
     } catch { setError(true); }
     finally { setBusy(false); }
   }
-  return <section className="simulation-grid" aria-label={title}>
-    <strong>{title} · {passed}/8</strong>
+  return <section className="simulation-grid" aria-label={copy.scenarios}>
+    <strong>{copy.scenarios} · {passed}/8</strong>
     <div className="scenario-cards">
       {IDS.map((id) => {
         const card = results.find((r) => r.scenario_id === id);

@@ -13,7 +13,7 @@ from backend.app.storage.artifacts import ArtifactStore
 from backend.app.tools.cell import scenarios
 from backend.app.tools.robotics.grasp_binding import grasps_for_pose, propose_grasps
 from backend.app.workflows.publish import publish
-from backend.app.workflows.reference_playback import prepare_step_simulation
+from backend.app.workflows.reference_playback import prepare_step_simulation, preview_scenario
 
 
 def box_mesh(size=(78, 40, 16)):
@@ -66,7 +66,7 @@ def test_proposal_rejects_bbox_overlap_without_a_shared_contact():
     assert not grasps_for_pose(propose_grasps(surface), Rotation.identity())
 
 
-def test_original_upload_simulates_all_poses_with_automatic_grasps(tmp_path, monkeypatch):
+def test_original_upload_simulates_one_tilted_pose_with_bilateral_contact(tmp_path, monkeypatch):
     if not (ROOT / "data/menagerie/revision").exists():
         pytest.skip("Run scripts/setup-models")
     monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
@@ -99,17 +99,17 @@ def test_original_upload_simulates_all_poses_with_automatic_grasps(tmp_path, mon
     event, = result.events
     assert event["name"] == "reference.simulated"
     assert event["value"]["source_id"] == source.id
-    rows = event["value"]["results"]
-    assert [row["scenario_id"] for row in rows] == [s.scenario_id for s in scenarios()]
-    assert len(result.artifacts) == 8
-    for row, artifact in zip(rows, result.artifacts, strict=True):
-        assert row["trajectory"] == artifact.id
-        assert row["grasp"] and row["grasp_transform"]
-        assert row["apertures_mm"]["close"] == pytest.approx(row["grasp"]["width_mm"], abs=.01)
-    assert rows[0]["grasp"]["width_mm"] == 40
-    assert rows[2]["grasp"]["width_mm"] == 16
-    assert rows[0]["status"] == "failed"
-    assert rows[0]["diagnostic"]["reason"] == "support contact missing"
+    row, = event["value"]["results"]
+    artifact, = result.artifacts
+    assert row["trajectory"] == artifact.id and row["scenario_id"] == "A-preview"
+    assert 6 <= abs(row["yaw_deg"]) <= 12
+    scenario, yaw_deg = preview_scenario(source.id, (78, 40, 16))
+    assert row["initial_pose"] == scenario.pose.model_dump(mode="json") and yaw_deg == row["yaw_deg"]
+    assert row["grasp"]["width_mm"] == 40 and row["grasp_transform"]
+    assert row["apertures_mm"]["close"] == pytest.approx(40, abs=.05)
+    assert all(-1 <= gap <= 0 for gap in row["pad_gaps_mm"])
+    playback = json.loads(store.path(artifact.path).read_text())
+    assert {"close", "lift"} <= {frame["step"] for frame in playback["frames"]}
     with jobs.db.transaction() as conn:
         jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded", "value": {"artifact_id": "new-piece"}})
     assert client.post(commands, json=refresh).status_code == 422

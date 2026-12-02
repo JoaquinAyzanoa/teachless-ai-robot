@@ -53,6 +53,7 @@ class ProgramV1(Contract):
     part_size_mm: Vector
     transfer_height_mm: PositiveFloat | None = None
     grasp_supports: tuple[SupportProposal, ...] | None = None
+    gripper_control: Literal["bilateral-contact"] | None = None
     points: tuple[ProgramPoint, ...]
     actions: tuple[Action, ...]
 

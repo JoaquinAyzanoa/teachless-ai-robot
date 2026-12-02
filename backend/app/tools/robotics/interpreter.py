@@ -12,7 +12,7 @@ from backend.app.domain.program import Action
 from backend.app.tools.cell import frames, profile, reference_program, robot_policy
 from backend.app.tools.robotics.clearance import Clearance
 from backend.app.tools.robotics.frames import seat_targets, transform_points
-from backend.app.tools.robotics.gripper import contacts_reached, joint_indices, set_aperture
+from backend.app.tools.robotics.gripper import close_until_contact, contacts_reached, joint_indices, set_aperture
 from backend.app.tools.robotics.joint_path import interpolate, path_between
 from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.reach import (
@@ -28,6 +28,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
     arm = arm_indices(model)
     resolution = profile()
     policy = robot_policy()
+    contact_sensor = Clearance(model, resolution.clearance_mm) if program.gripper_control == "bilateral-contact" else None
     reference = check is None
     along_tool_axis = bool(program.transfer_height_mm or (
         reference and scenario.orientation in {"left", "right"}
@@ -214,7 +215,13 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                     aperture = policy.gripper_aperture_mm[1]
                 else:
                     aperture = policy.gripper_aperture_mm[1]
-                actual_aperture = set_aperture(data, qpos, finger_joints, aperture, update)
+                if move.kind == "close_gripper" and contact_sensor is not None:
+                    aperture, result.pad_gaps_mm = close_until_contact(
+                        data, qpos, finger_joints, policy, update, contact_sensor.grasp_gaps_mm, abort,
+                    )
+                    actual_aperture = aperture
+                else:
+                    actual_aperture = set_aperture(data, qpos, finger_joints, aperture, update)
                 result.apertures_mm[move.id] = actual_aperture
                 if abs(aperture - actual_aperture) > policy.max_support_gap_mm:
                     raise ValueError("Gripper did not reach the commanded aperture")
@@ -222,7 +229,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                     if grasp is not None:
                         world_points = [relative.apply(point) for point in grasp.contact_points_mm]
                         if not contacts_reached(model, data, world_points, policy.max_support_gap_mm):
-                            raise ValueError("Gripper did not contact both CAD faces")
+                            raise ValueError("grasp contact missing")
                     attach_offset = rotation.inv().apply(piece_xyz - position)
                     attach_rotation = rotation.inv() * piece_rot
                     result.grasp_transform = {

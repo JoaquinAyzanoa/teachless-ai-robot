@@ -14,21 +14,59 @@ def joint_indices(model):
             for side in ("left", "right")]
 
 
+def aperture_mm(data):
+    direction = data.site(TCP).xmat.reshape(3, 3)[:, 1]
+    left, right = (data.geom(name) for name in PAD_NAMES)
+    return float(abs((right.xpos - left.xpos) @ direction) * 1000 - 8)
+
+
 def set_aperture(data, qpos, finger_joints, width, update):
-    direction = data.site(TCP).xmat.reshape(3, 3)[:, 1].copy()
     lo, hi = 0.0, .8
     for _ in range(18):
         angle = (lo + hi) / 2
         for indices in finger_joints:
             qpos[indices] = [angle, angle, -angle, -angle]
         update()
-        left, right = (data.geom(name) for name in PAD_NAMES)
-        gap = abs((right.xpos - left.xpos) @ direction) * 1000 - 8
+        gap = aperture_mm(data)
         if gap > width:
             lo = angle
         else:
             hi = angle
-    return float(gap)
+    return gap
+
+
+def close_until_contact(data, qpos, finger_joints, policy, update, contact_gaps, abort=None):
+    """Stop at bilateral contact within the penetration limit of the simulated pads."""
+    start = qpos.copy()
+    set_aperture(data, qpos, finger_joints, policy.gripper_aperture_mm[0], update)
+    travel = qpos - start
+
+    def sample(fraction):
+        if abort and abort():
+            raise ValueError("Simulation cancelled")
+        qpos[:] = start + travel * fraction
+        update()
+        return contact_gaps(data)
+
+    previous = 0.0
+    for fraction in np.linspace(0, 1, 161):
+        gaps = sample(fraction)
+        if max(gaps) <= 0:
+            lo, hi = previous, fraction
+            for _ in range(10):
+                mid = (lo + hi) / 2
+                if max(sample(mid)) <= 0:
+                    hi = mid
+                else:
+                    lo = mid
+            gaps = sample(hi)
+            if min(gaps) >= -policy.max_contact_penetration_mm:
+                return aperture_mm(data), gaps
+            break
+        if min(gaps) < -policy.max_contact_penetration_mm:
+            break
+        previous = fraction
+    raise ValueError("grasp contact missing")
 
 
 def pad_contact_height(model, width):

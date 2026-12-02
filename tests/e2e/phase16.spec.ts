@@ -11,7 +11,9 @@ test("play the prepared reference, pause, and orbit without advancing time", asy
   await expect(page.getByText("Inspect the original STEP.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Play original simulation" }).click({ timeout: 20_000 });
   const result = page.getByRole("region", { name: "Original simulation" });
-  await expect(result.locator(".scenario-card")).toHaveCount(8, { timeout: 85_000 });
+  await expect(result.getByText(/Initial rotation · .*°/)).toBeVisible({ timeout: 30_000 });
+  await expect(result.getByText("Both jaws made contact")).toBeVisible();
+  await expect(result.locator(".scenario-card")).toHaveCount(0);
   await result.getByRole("button", { name: "Play", exact: true }).click({ timeout: 10_000 });
   const control = page.getByLabel("Playback time");
   await expect.poll(async () => Number(await control.inputValue())).toBeGreaterThan(0.1);
@@ -27,7 +29,9 @@ test("play the prepared reference, pause, and orbit without advancing time", asy
   expect(await control.inputValue()).toBe(stopped);
 });
 
-test("inspect simulated poses without selecting a support face or sending a grasp choice", async ({ page }) => {
+test("an earlier reference batch opens as one playback without asking for grasp faces", async ({ page }) => {
+  let releaseDrawing!: () => void;
+  const drawingReady = new Promise<void>((resolve) => { releaseDrawing = resolve; });
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const source = await (await route.fetch()).json();
     const events = [
@@ -45,15 +49,25 @@ test("inspect simulated poses without selecting a support face or sending a gras
     await route.fulfill({ json: { ...source, last_seq: events.length, events: events.map((event, i) => ({ seq: i + 1, event })) } });
   });
   await page.route(/artifacts\/(normal|side)$/, (route) => route.fulfill({ json: { geometry: [], frames: [], status: "passed" } }));
+  let sent = false;
+  await page.route(/\/events\?/, async (route) => {
+    if (sent) return route.fulfill({ status: 204 });
+    sent = true;
+    await drawingReady;
+    const event = { type: "CUSTOM", name: "drawing.ready", value: { source_id: "custom", revision_id: "original",
+      drawing_id: "sheet", auto_open: true, requested_in_chat: true } };
+    return route.fulfill({ status: 200, contentType: "text/event-stream", body: `id: 5\ndata: ${JSON.stringify(event)}\n\n` });
+  });
   let commands = 0;
   await page.route("**/commands", (route) => { commands++; return route.abort(); });
   await page.goto("/");
   await page.getByRole("button", { name: "Play original simulation" }).click();
   const panel = page.getByRole("region", { name: "Original simulation" });
   await expect(panel.getByText("Jaw opening · 40 mm")).toBeVisible();
-  await panel.getByRole("button", { name: /Tray A · Left side/ }).click();
-  await expect(panel.getByText("Jaw opening · 16 mm")).toBeVisible();
-  await expect(panel.getByText("Release part · Collision")).toBeVisible();
+  releaseDrawing();
+  await expect(page.getByRole("button", { name: "Show drawing" })).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".scenario-card")).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Support face" })).toHaveCount(0);
   expect(commands).toBe(0);
 });
