@@ -119,6 +119,15 @@ test("the outline selects its length across approval and an unmapped mark cannot
   await page.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(page.getByText("Accept this drawing before applying the change.")).toHaveCount(0);
   await expect(page.getByText("Length · 78 mm", { exact: true })).toBeVisible();
+  const row = page.locator(".drawing-mark");
+  await expect(row.getByRole("button", { name: "Clear selection" })).toBeVisible();
+  await expect.poll(() => row.evaluate((node) => {
+    const centers = [...node.children].map((control) => {
+      const bounds = control.getBoundingClientRect();
+      return bounds.top + bounds.height / 2;
+    });
+    return Math.max(...centers) - Math.min(...centers);
+  })).toBeLessThan(1);
   await page.getByLabel("Fixed reference").selectOption("min");
   await entry.press("Enter");
   await expect.poll(() => commands[1]).toMatchObject({ kind: "edit_parameter", revision_id: "r1",
@@ -149,6 +158,53 @@ test("the pending variant opens its own 3D mesh", async ({ page }) => {
   await expect(page.getByText("variant-r2")).toHaveCount(0);
   await expect(page.locator('[title*="variant-r2"]')).toHaveCount(0);
   await expect(page.locator("canvas[aria-label='3D part']")).toBeVisible();
+});
+
+test("a rejected depth edit explains the limit and a valid edit shows the dependent thickness", async ({ page }) => {
+  const metadata = { jobId: "invalid-pocket", attempt: 1 };
+  const legacy = { jobId: "ambiguous-pocket", attempt: 1 };
+  const question = "What new value should I use for the selected pocket depth?";
+  const events = [
+    { type: "CUSTOM", name: "artifact.uploaded", value: { artifact_id: "part", revision_id: "source",
+      kind: "step", filename: "piece.step" } },
+    { type: "CUSTOM", name: "drawing.ready", value: { source_id: "part", revision_id: "r1", mapping_id: "old-map",
+      drawing_id: "old-sheet", auto_open: true, requested_in_chat: true } },
+    { type: "CUSTOM", name: "job.queued", value: { operation: "edit_parameter" }, metadata },
+    { type: "RUN_STARTED", metadata },
+    { type: "CUSTOM", name: "workflow.stage", value: { stage: "interpret_edit" }, metadata },
+    { type: "RUN_ERROR", code: "failed", metadata,
+      message: "Pocket depth and floor thickness must both be positive within the 16 mm total height" },
+    { type: "CUSTOM", name: "job.queued", value: { operation: "edit_parameter" }, metadata: legacy },
+    { type: "RUN_STARTED", metadata: legacy },
+    { type: "CUSTOM", name: "workflow.stage", value: { stage: "interpret_edit" }, metadata: legacy },
+    { type: "RUN_ERROR", code: "failed", metadata: legacy, message: question },
+    { type: "CUSTOM", name: "variant.ready", value: {
+      parent_revision: "r1", revision_id: "r2", mesh_id: "mesh", drawing_id: "new-sheet", mapping_id: "new-map",
+      label: "Pocket 1 depth", before_mm: 6, after_mm: 9,
+      dependent_dimension: { parameter_id: "floor-thickness", before_mm: 10, after_mm: 7 },
+    } },
+  ];
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...snapshot, active_revision: "r1", last_seq: events.length,
+      events: events.map((event, index) => ({ seq: index + 1, event })) } });
+  });
+  await page.route("**/artifacts/new-map", (route) => route.fulfill({ json: {
+    width: 300, height: 180, revision_id: "r2", sheet_version: 2, dimensions: [],
+  } }));
+  await page.goto("/");
+  const failed = page.locator("[data-job-id=invalid-pocket]");
+  await expect(failed.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(failed).toContainText("The pocket and its floor each need a positive thickness within the total part height of 16 mm.");
+  const earlier = page.locator("[data-job-id=ambiguous-pocket]");
+  await expect(earlier).toContainText("Operation failed");
+  await expect(earlier.getByText(question)).toHaveCount(0);
+  await expect(earlier.locator("xpath=following-sibling::article[1]")).toHaveAttribute("aria-label", "CAD Agent");
+  await expect(earlier.locator("xpath=following-sibling::article[1]")).toContainText(question);
+  const workspace = page.getByRole("region", { name: "Workspace" });
+  await workspace.getByRole("button", { name: "Show drawing", exact: true }).click();
+  await expect(workspace.getByText("Pocket 1 depth · 6 → 9 mm")).toBeVisible();
+  await expect(workspace.getByText("Pocket floor thickness · 10 → 7 mm")).toBeVisible();
 });
 
 test("the highlighter binds the left pocket wall and submits the editable map on a refreshed sheet", async ({ page }) => {

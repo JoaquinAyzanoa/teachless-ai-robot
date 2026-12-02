@@ -38,6 +38,24 @@ def through_bore(solid, midpoint, axis, depth, radius, area, bounds):
     return not any(edge.Length() > 1e-5 for edge in solid.intersect(path).Edges())
 
 
+def floor_bores(report, pocket_floor):
+    """Find vertical through holes bounded by this pocket floor and the outer base."""
+    low, high = pocket_floor
+    base_z = report["bounds_mm"][0][2]
+    tolerance = 1e-4
+    result = []
+    for face in report["faces"]:
+        if not face.get("through") or abs(face["axis"][2]) < 1 - tolerance:
+            continue
+        x, y, z = face["axis_midpoint"]
+        radius, half_depth = face["diameter_mm"] / 2, face["depth_mm"] / 2
+        if (abs(z - half_depth - base_z) <= tolerance and abs(z + half_depth - low[2]) <= tolerance
+                and low[0] + tolerance < x - radius < x + radius < high[0] - tolerance
+                and low[1] + tolerance < y - radius < y + radius < high[1] - tolerance):
+            result.append(face)
+    return result
+
+
 def describe(solid, *, sketch=False):
     box = solid.BoundingBox()
     bounds = [[box.xmin, box.ymin, box.zmin], [box.xmax, box.ymax, box.zmax]]
@@ -71,10 +89,11 @@ def describe(solid, *, sketch=False):
         ],
     }
     if sketch:
-        report["pockets"] = [
-            {"bounds_mm": [[floor.xmin, floor.ymin, floor.zmin], [floor.xmax, floor.ymax, floor.zmax]],
-             "opening": opening}
-            for opening, direction in (("max", 1), ("min", -1))
-            for floor in rectangular_floors(solid, *bounds, direction)
-        ]
+        report["pockets"] = []
+        for opening, direction in (("max", 1), ("min", -1)):
+            for floor in rectangular_floors(solid, *bounds, direction):
+                limits = [[floor.xmin, floor.ymin, floor.zmin], [floor.xmax, floor.ymax, floor.zmax]]
+                holes = floor_bores(report, limits) if opening == "max" else []
+                report["pockets"].append({"bounds_mm": limits, "opening": opening,
+                                          "floor_bore_ids": [face["id"] for face in holes]})
     return report

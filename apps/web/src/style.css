@@ -156,9 +156,14 @@ label { display: grid; gap: 5px; }
   padding: 5px 6px; outline: none; line-height: 1.5; }
 .compose textarea::placeholder { color: #58677c; }
 .compose-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.drawing-mark-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; }
-.drawing-mark-header button { padding: 3px 8px; font-size: .75rem; }
-.drawing-mark p { margin: 0; color: var(--secondary); }
+.drawing-mark { display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 4px 6px 4px 8px; border-radius: 9px; background: var(--ice-blue); font-size: .85rem; }
+.drawing-mark strong, .drawing-mark-note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drawing-mark strong { flex: 1; }
+.drawing-mark-note { max-width: 52%; color: var(--secondary); font-size: .75rem; }
+.drawing-mark select { flex: 0 1 auto; min-width: 0; max-width: 52%; padding: 4px 6px; border-radius: 6px; }
+.drawing-mark .drawing-mark-options { flex: 1; max-width: none; }
+.drawing-mark-clear { display: grid; place-items: center; flex: 0 0 30px; height: 30px; padding: 0; }
 .fileButton, .send-button { display: inline-grid; flex: 0 0 36px; place-items: center;
   width: 36px; height: 36px; padding: 0; }
 .fileButton { position: relative; border-color: transparent; color: var(--navy); }

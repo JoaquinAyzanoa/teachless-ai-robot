@@ -1,6 +1,7 @@
 """Resolve a revision-bound drawing selection and verify the resulting edit."""
 
 import json
+import re
 from collections import Counter
 from dataclasses import replace
 from math import dist, isfinite
@@ -19,6 +20,7 @@ from backend.app.tools.cell import profile
 from backend.app.tools.drawing import original_review
 from backend.app.tools.geometry import read_json_output
 from backend.app.workflows.agent_run import job_audit
+from backend.app.workflows.publish import Publication
 
 
 class EditRequest(Contract):
@@ -33,6 +35,16 @@ class Intent(Contract):
     value: PositiveFloat | None = None
     unit: Literal["mm", "cm", "in"] = "mm"
     clarification: str = ""
+
+
+def numeric_intent(message):
+    match = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*(mm|cm|in)?\s*", message, re.IGNORECASE)
+    if not match:
+        return None
+    amount = float(match[1].replace(",", "."))
+    if not isfinite(amount) or amount <= 0:
+        raise ValueError("The resulting dimension must be finite and positive")
+    return Intent(operation="set", value=amount, unit=(match[2] or "mm").lower())
 
 
 def affect_target(dimension, intent: Intent, reference: str | None):
@@ -124,18 +136,24 @@ def pocket_change(part_bounds, dimension, goal, reference):
     low, high = [list(point) for point in before]
     axis = dimension["axis"]
     part_low, part_high = part_bounds
-    if dimension["parameter_id"] in {"offset-x", "offset-y"}:
+    parameter = dimension["parameter_id"]
+    if parameter in {"offset-x", "offset-y"}:
         size = high[axis] - low[axis]
         low[axis] = part_low[axis] + goal
         high[axis] = low[axis] + size
+    elif parameter == "floor-thickness":
+        low[2] = part_low[2] + goal
     else:
         low[axis], high[axis] = fixed_interval(low[axis], high[axis], goal, reference)
+    if axis == 2 and not part_low[2] + 1e-5 < low[2] < part_high[2] - 1e-5:
+        height = part_high[2] - part_low[2]
+        raise ValueError(f"Pocket depth and floor thickness must both be positive within the {height:g} mm total height")
     if any(low[i] <= part_low[i] + 1e-5 for i in range(3)) or any(high[i] >= part_high[i] - 1e-5 for i in (0, 1)):
         raise ValueError("The pocket must stay within the part and retain a floor")
     return {"before": before, "after": (low, high)}
 
 
-def pocket_constructor(plan, change):
+def pocket_constructor(plan, change, bores=()):
     script = f'''{plan.script.rstrip()}
 
 def build(parameters, _original=build):
@@ -149,9 +167,29 @@ def build(parameters, _original=build):
     solid = base.solids().val() if isinstance(base, cq.Workplane) else base.Solids()[0]
     before = pocket_box({change["before"]!r})
     after = pocket_box({change["after"]!r})
-    return solid.fuse(before).cut(after).clean()
+    result = solid.fuse(before).cut(after)
+    for x, y, base, radius, height in {bores!r}:
+        result = result.cut(cq.Solid.makeCylinder(radius, height, cq.Vector(x, y, base)))
+    return result.clean()
 '''
     return BuildProposal(script=script, parameters_mm=plan.parameters_mm)
+
+
+def pocket_bounds(pocket, report):
+    low, high = pocket["bounds_mm"]
+    return [low, [*high[:2], report["bounds_mm"][1][2]]]
+
+
+def pocket_bore_cuts(report, cavity):
+    matching = next((p for p in report.get("pockets", ()) if p["opening"] == "max" and
+                     all(dist(a, b) <= 1e-4 for a, b in zip(pocket_bounds(p, report), cavity))), None)
+    if matching is None:
+        return ()
+    base = report["bounds_mm"][0][2]
+    return tuple(
+        (*face["axis_midpoint"][:2], base, face["diameter_mm"] / 2, cavity[1][2] - base)
+        for face in report["faces"] if face["id"] in matching["floor_bore_ids"]
+    )
 
 
 async def edit(jobs, store, job, provider, *, context=()):
@@ -161,26 +199,53 @@ async def edit(jobs, store, job, provider, *, context=()):
     prior_plan = BuildProposal.model_validate_json(store.path(rows["cad_proposal"]["path"]).read_bytes())
     audit = job_audit(jobs, job)
     jobs.stage(job, "interpret_edit")
-    response = await solve(
-        provider,
-        f"Interpret the requested numerical change only for this selected dimension {dimension}. "
-        "Return clarify if the message conflicts with the selected feature, or has no clear value. "
-        f"User message: {request.message}",
-        (), Intent, audit,
-    )
-    goal, reference = affect_target(dimension, Intent.model_validate(response.output), request.reference)
+    intent = numeric_intent(request.message)
+    if intent is None:
+        response = await solve(
+            provider,
+            f"Interpret the requested numerical change only for this selected dimension {dimension}. "
+            "Treat a standalone unsigned value as a target. Use mm when the unit is omitted. "
+            f"The selected fixed reference is {request.reference!r}. Do not ask for a fixed reference "
+            "when one is selected or only one is available. Return clarify if the message conflicts "
+            f"with the selected feature, or has no clear value. User message: {request.message}",
+            (), Intent, audit,
+        )
+        intent = Intent.model_validate(response.output)
+    if intent.operation == "clarify" or intent.value is None:
+        return Publication(events=({"type": "CUSTOM", "name": "chat.reply", "value": {
+            "text": intent.clarification.strip() or "What new value should I use for the selected dimension?",
+            "author": "cad", "clarification": True,
+        }},))
+
+    reference = request.reference
+    depth_edit = dimension["parameter_id"] in {"depth", "floor-thickness"}
+    vertical_cylinder = dimension.get("face_id") and abs(dimension.get("axis_vector", (0, 0, 0))[2]) > .9999
+    if depth_edit and ("pocket_bounds_mm" in dimension or vertical_cylinder):
+        if not original.get("pockets") or any("floor_bore_ids" not in p for p in original["pockets"]):
+            step = store.path(rows["step"]["path"])
+            original, _ = await measure(store, job, "variant-source", step, job.source_revision, sketch=True)
+        if "pocket_bounds_mm" not in dimension and vertical_cylinder:
+            for pocket in original.get("pockets", ()):
+                if dimension["face_id"] in pocket["floor_bore_ids"]:
+                    dimension.update(parameter_id="floor-thickness", label="Pocket floor thickness", axis=2,
+                                     pocket_bounds_mm=pocket_bounds(pocket, original), reference_options=["min"])
+                    reference = "min"
+                    break
+    goal, reference = affect_target(dimension, intent, reference)
     revision = f"variant-{uuid4().hex}"
     change = pocket_change(original["bounds_mm"], dimension, goal, reference) if "pocket_bounds_mm" in dimension else None
+    bores = pocket_bore_cuts(original, change["before"]) if change and depth_edit else ()
 
     async def attempt(n, previous):
         jobs.stage(job, "plan_variant")
         if change:
-            plan = pocket_constructor(prior_plan, change)
+            plan = pocket_constructor(prior_plan, change, bores)
             jobs.stage(job, "build_variant")
             model, _ = await build_model(store, job, "variant-build-1", plan)
             jobs.stage(job, "verify_variant")
             reference_step = store.path(rows["step"]["path"])
-            report, outputs = await measure(store, job, "variant-inspect-1", model, revision, reference_step, pocket_edit=change)
+            report, outputs = await measure(store, job, "variant-inspect-1", model, revision, reference_step,
+                                            pocket_edit=change, sketch=depth_edit)
             comparison = report["comparison"]
             if not comparison["passed"]:
                 raise ValueError("The pocket change did not match the verified geometry")
@@ -219,9 +284,19 @@ async def edit(jobs, store, job, provider, *, context=()):
     publication = reconstruction_publication(store, rows["step"], revision, result)
     jobs.stage(job, "draw_variant")
     publication = await original_review(store, job, publication)
+    dependent = None
+    if change and depth_edit:
+        high = original["bounds_mm"][1][2]
+        base = original["bounds_mm"][0][2]
+        prior_floor, new_floor = change["before"][0][2], change["after"][0][2]
+        if dimension["parameter_id"] == "floor-thickness":
+            dependent = {"parameter_id": "depth", "before_mm": high - prior_floor, "after_mm": high - new_floor}
+        else:
+            dependent = {"parameter_id": "floor-thickness", "before_mm": prior_floor - base, "after_mm": new_floor - base}
     event = {"type": "CUSTOM", "name": "variant.ready", "value": {
         **publication.events[-1]["value"], "parent_revision": job.source_revision,
         "dimension_id": dimension["dimension_id"], "label": dimension["label"],
         "before_mm": dimension["value_mm"], "after_mm": goal, "reference": reference,
+        **({"dependent_dimension": dependent} if dependent else {}),
     }}
     return replace(publication, review_kind="variant_drawing", events=(*publication.events, event))

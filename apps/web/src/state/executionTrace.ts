@@ -19,6 +19,8 @@ export type Activity = {
   progress?: { finished: number; passed?: number }; action?: string; drawingRevision?: string;
   capacityBlocked?: boolean;
   cadBlocked?: { stopReason?: string };
+  awaitingClarification?: boolean;
+  followUp?: string;
 };
 
 const operationLabels: Partial<Record<string, keyof Copy>> = {
@@ -199,6 +201,7 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
     if (custom(event, "candidate.pending")?.evidence_revision_id) state.capacityBlocked = true;
     const reconstruction = custom(event, "cad.reconstructed");
     if (reconstruction?.passed === false) state.cadBlocked = { stopReason: reconstruction.stop_reason };
+    if (custom(event, "chat.reply")?.clarification) state.awaitingClarification = true;
 
     if (event.type === "RUN_STARTED") {
       if (state.state === "failed") state.steps.push({ seq, kind: "stage", label: copy.retry });
@@ -210,12 +213,21 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       state.progress = undefined;
       state.capacityBlocked = undefined;
       state.cadBlocked = undefined;
+      state.awaitingClarification = undefined;
+      state.followUp = undefined;
     } else if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
       const { code, message } = event as BaseEvent & { code?: string; message?: string };
       state.state = event.type === "RUN_FINISHED" ? "completed"
         : code === "cancelled" || code === "superseded" ? code : "failed";
       state.ended = event.timestamp;
-      state.error = state.state === "failed" && message ? operationError(message, copy) : undefined;
+      if (state.state === "failed" && message) {
+        // Earlier CAD jobs published clarification questions as RUN_ERROR messages.
+        if (state.operation === "edit_parameter" && message.includes("?")) {
+          state.followUp = displayExplanation(message);
+        } else {
+          state.error = operationError(message, copy, state.operation);
+        }
+      }
       for (const tool of state.steps) if (tool.outcome === "running") tool.outcome = "interrupted";
     }
     const cancel = custom(event, "job.cancel");

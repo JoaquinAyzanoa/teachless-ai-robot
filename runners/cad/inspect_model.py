@@ -5,7 +5,7 @@ import cadquery as cq
 
 from compare import compare
 from import_step import mesh, read_one_solid
-from inspect_shape import describe
+from inspect_shape import describe, floor_bores
 
 
 def revised_pocket(original, edit):
@@ -17,9 +17,22 @@ def revised_pocket(original, edit):
     if original.intersect(prior).Volume() > 1e-5:
         raise ValueError("The source pocket does not match the approved drawing")
     filled = original.fuse(prior).clean()
-    if abs(filled.intersect(target).Volume() - target.Volume()) > 1e-5:
+    before_low, before_high = edit["before"]
+    after_low, after_high = edit["after"]
+    shafts = []
+    if before_low[:2] == after_low[:2] and before_high == after_high:
+        report = describe(original, sketch=True)
+        floor = before_low, (*before_high[:2], before_low[2])
+        base_z = report["bounds_mm"][0][2]
+        for face in floor_bores(report, floor):
+            x, y, _ = face["axis_midpoint"]
+            shafts.append(cq.Solid.makeCylinder(
+                face["diameter_mm"] / 2, before_high[2] - base_z, cq.Vector(x, y, base_z),
+            ))
+    required = target.cut(*shafts) if shafts else target
+    if abs(filled.intersect(required).Volume() - required.Volume()) > 1e-5:
         raise ValueError("The enlarged pocket would cross another feature or the part boundary")
-    expected = filled.cut(target).clean().Solids()
+    expected = filled.cut(target, *shafts).clean().Solids()
     if len(expected) != 1 or not expected[0].isValid():
         raise ValueError("The pocket change would not leave one valid solid")
     return expected[0]

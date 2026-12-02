@@ -116,18 +116,19 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
     && (last.kind === "stage" || last.outcome === "running") ? last : undefined;
   const history = current ? steps.slice(0, -1) : steps;
   const open = disclosure ?? active;
-  const expandable = history.length > 0 || !!activity.error;
+  const expandable = history.length > 0;
   const assignee = steps.find((step) => step.kind === "handoff" && step.seq >= (activity.runStartSeq ?? 0))?.actor;
   const title = traceTitle(activity, copy);
   const capacityBlocked = state === "completed" && activity.capacityBlocked;
   const cadBlocked = state === "completed" ? activity.cadBlocked : undefined;
-  const stateText = capacityBlocked || cadBlocked ? copy.needsAdjustment : traceStatus(state, copy);
+  const stateText = state === "completed" && activity.awaitingClarification ? copy.awaitingClarification
+    : capacityBlocked || cadBlocked ? copy.needsAdjustment : traceStatus(state, copy);
   const verified = state === "completed" && !open
     ? [...steps].reverse().find((step) => step.kind === "check" && step.outcome === "completed" && step.detail?.length)
     : undefined;
   const passCount = progress?.passed === undefined ? undefined : `${progress.passed}/8 ${copy.passed.toLocaleLowerCase(locale)}`;
 
-  const issues = !!cadBlocked || capacityBlocked ||
+  const issues = !!cadBlocked || capacityBlocked || activity.awaitingClarification ||
     (state === "completed" && progress?.passed !== undefined && progress.passed < progress.finished);
 
   return <article className="chat-activity" data-job-id={id} data-state={state} data-issues={issues || undefined}>
@@ -166,6 +167,7 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
     {verified && !cadBlocked && <div className="trace-result">
       <TraceIcon name="check" size={14} />{verified.detail?.[0]}
     </div>}
+    {activity.error && <p className="activity-error" role="status">{activity.error}</p>}
     {(expandable || (id && (active || state === "failed" || state === "queued"))) && <div className="trace-footer">
       {expandable && <button className="trace-disclosure" aria-expanded={open}
         onClick={() => setDisclosure(!open)}>
@@ -180,7 +182,6 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
     {expandable && open && <div className="trace-body">
       {!!history.length && <ol>{history.map((step) =>
         <StepRow key={step.seq} step={step} copy={copy} locale={locale} session={session} onEvidence={onEvidence} />)}</ol>}
-      {activity.error && <p className="activity-error">{activity.error}</p>}
     </div>}
   </article>;
 }

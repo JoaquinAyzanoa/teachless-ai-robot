@@ -51,6 +51,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const [draft, setDraft] = useState("");
   const [reference, setReference] = useState<{ dimension: string; value: string } | null>(null);
   const selected = marked?.mark.kind === "dimension" ? marked.mark.dimension : undefined;
+  const ambiguous = marked?.mark.kind === "ambiguous" ? marked.mark.dimensions : undefined;
+  const markLabel = selected ? `${dimensionLabel(selected.label)} · ${selected.value_mm} mm` : copy.markUnmatched;
   const dimensionKey = selected && `${marked?.drawing.mapping_id}:${selected.dimension_id}`;
   const options = selected?.reference_options ?? [];
   const selectedReference = options.length === 1 ? options[0]
@@ -244,6 +246,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           {activity && !(activity.operation === "validate_batch" && activity.state === "completed" && activity.progress) &&
             <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
             invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />}
+          {activity?.followUp && <Message text={activity.followUp} cad copy={copy} />}
         </Fragment>;
         const requested = custom(event, "review.requested");
         const review = requested && reviews.get(requested.review_id);
@@ -276,27 +279,34 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             void send();
           }
         }} />
-      {marked && <div className="card drawing-mark">
-        <div className="drawing-mark-header">
-          <strong role="status">{selected ? `${dimensionLabel(selected.label)} · ${selected.value_mm} mm`
-            : marked.mark.kind === "ambiguous" ? copy.markAmbiguous : copy.markUnmatched}</strong>
-          <button type="button" onClick={() => { setReference(null); onClearMark(); }}>{copy.clearMark}</button>
-        </div>
-        {marked.mark.kind === "ambiguous" && <div className="actions">
-          {marked.mark.dimensions.map((dimension) => <button type="button" key={dimension.dimension_id}
-            onClick={() => onChooseDimension(dimension)}>{dimensionLabel(dimension.label)} · {dimension.value_mm} mm</button>)}
-        </div>}
-        {selected && !editApproved && <p>{copy.approveToEdit}</p>}
-        {selected && dimensionKey && options.length > 1 && <label>{copy.fixedReference}
-          <select aria-label={copy.fixedReference} value={selectedReference ?? ""} onChange={(event) => setReference({
-            dimension: dimensionKey, value: event.target.value,
-          })}>
-            <option value="">{copy.select}</option>
+      {marked && <div className="drawing-mark">
+        {ambiguous ? <select className="drawing-mark-options" aria-label={copy.markAmbiguous} value="" onChange={(event) => {
+          const dimension = ambiguous.find((item) => item.dimension_id === event.target.value);
+          if (dimension) onChooseDimension(dimension);
+        }}>
+          <option value="">{copy.markAmbiguous}</option>
+          {ambiguous.map((dimension) => <option key={dimension.dimension_id} value={dimension.dimension_id}>
+            {dimensionLabel(dimension.label)} · {dimension.value_mm} mm
+          </option>)}
+        </select> : <strong role="status" title={markLabel}>{markLabel}</strong>}
+        {selected && !editApproved && <span className="drawing-mark-note" title={copy.approveToEdit}>{copy.approveToEdit}</span>}
+        {selected && editApproved && dimensionKey && options.length > 1 &&
+          <select aria-label={copy.fixedReference} title={copy.fixedReference}
+            value={selectedReference ?? ""} onChange={(event) => setReference({
+              dimension: dimensionKey, value: event.target.value,
+            })}>
+            <option value="">{copy.fixedReference}</option>
             {options.map((option) => <option key={option} value={option}>
               {copy[option as "min" | "max" | "center" | "axis"]}
             </option>)}
-          </select>
-        </label>}
+          </select>}
+        <button className="drawing-mark-clear" type="button" aria-label={copy.clearMark} title={copy.clearMark}
+          onClick={() => { setReference(null); onClearMark(); }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
       </div>}
       <div className="compose-tools">
         <label className="fileButton" title={copy.attach}>

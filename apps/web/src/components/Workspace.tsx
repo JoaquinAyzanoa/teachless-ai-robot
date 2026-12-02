@@ -112,7 +112,9 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   const variant = attachmentEvents.map(({ event }) => custom(event, "variant.ready"))
     .reverse().find((value) => value && (value.revision_id === revision ||
       value.parent_revision === revision)) as
-    (Drawing & { label: string; before_mm: number; after_mm: number }) | undefined;
+    (Drawing & { label: string; before_mm: number; after_mm: number; dependent_dimension?: {
+      parameter_id: "depth" | "floor-thickness"; before_mm: number; after_mm: number;
+    } }) | undefined;
   const drawing = variant ?? originalDrawing;
   const displayDrawing = drawing && [...events].reverse().map(({ event }) => custom(event, "drawing.sheet_ready"))
     .find((value) => value?.original_id === drawing.drawing_id) as
@@ -229,6 +231,10 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
           : <p role="status">{copy.preparingSimulation}</p>
       : drawingOpen && drawing ? <>
           {variant && <p>{dimensionLabel(variant.label)} · {variant.before_mm} → {variant.after_mm} mm</p>}
+          {variant?.dependent_dimension && <p>
+            {variant.dependent_dimension.parameter_id === "depth" ? copy.pocketDepth : copy.pocketFloorThickness} ·{" "}
+            {variant.dependent_dimension.before_mm} → {variant.dependent_dimension.after_mm} mm
+          </p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}
             mark={marked?.drawing.drawing_id === drawing.drawing_id ? marked.mark : undefined}
             onMark={(mark) => onMark({ drawing: { ...drawing, mapping_id: displayDrawing?.mapping_id ?? drawing.mapping_id }, mark })} />

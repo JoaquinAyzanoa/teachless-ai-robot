@@ -334,7 +334,7 @@ def draw_section(svg, solid, face, index, dimensions, x, y):
     view_caption(group, f"{section_letter(index)}–{section_letter(index)}  /  {ratio}", center, y + 144)
 
     for dimension in dimensions:
-        vertical = dimension["parameter_id"] == "depth"
+        vertical = dimension["parameter_id"] != "diameter"
         half_diameter, half_depth = face["diameter_mm"] / 2, face["depth_mm"] / 2
         # The measurement stays linked to the cylinder axis in the map.
         # Witness lines reach the actual cut edges of that cylinder.
@@ -365,7 +365,7 @@ def draw_title(svg, height, ratio):
 
 
 def drawing_sheet(solid, revision):
-    report = describe(solid)
+    report = describe(solid, sketch=True)
     lo, hi = report["bounds_mm"]
     length, width, thickness = report["size_mm"]
     dimensions, cylinders = specifications(report)
@@ -420,6 +420,16 @@ def drawing_sheet(solid, revision):
                 draw_cut_line(group, face, index, screen, lo, hi)
         view_caption(group, view.upper(), locations[view][0] + (width if view == "right" else length) * scale / 2,
                      plan_bottom + 72 if view == "top" else front_bottom + 27)
+
+    for pocket in report["pockets"]:
+        floor_low, floor_high = pocket["bounds_mm"]
+        bounds = [floor_low, [*floor_high[:2], hi[2]]]
+        if not any(d.get("pocket_bounds_mm") == tuple(map(tuple, bounds)) for d in dimensions):
+            continue
+        for dimension in dimensions:
+            if dimension["parameter_id"] == "depth" and dimension.get("face_id") in pocket["floor_bore_ids"]:
+                dimension.update(parameter_id="floor-thickness", label="Pocket floor thickness", axis=2,
+                                 reference_options=["min"], pocket_bounds_mm=bounds)
 
     visible, _ = project_edges(solid, (1, -1, 1), (1, 1, 0))
     x0, x1, y0, y1 = extent(visible)
