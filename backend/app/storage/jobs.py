@@ -183,6 +183,16 @@ class Jobs:
         ).fetchone()
         return row[0] if row else None
 
+    @staticmethod
+    def latest_sketch(conn, session_id, source_id):
+        row = conn.execute(
+            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
+               AND json_extract(payload_json,'$.value.source_id')=? ORDER BY seq DESC LIMIT 1""",
+            (session_id, source_id),
+        ).fetchone()
+        return row[0] if row else None
+
     def decide(self, session_id, review_id, revision, decision, comment) -> str | None:
         with self.db.transaction() as conn:
             session = self.session_row(conn, session_id)
@@ -198,6 +208,7 @@ class Jobs:
             if row["decision"] is not None or row["source_revision"] != active:
                 raise Conflict("Review is no longer pending for the active revision")
             drawing = None
+            sketch_source = None
             if row["kind"] == "original_drawing":
                 event = conn.execute(
                     """SELECT json_extract(payload_json,'$.value') FROM events
@@ -206,8 +217,21 @@ class Jobs:
                        ORDER BY seq DESC LIMIT 1""", (session_id, revision),
                 ).fetchone()
                 drawing = json.loads(event[0]) if event else None
-                if drawing and drawing.get("auto_open") and drawing["source_id"] != self.latest_upload(conn, session_id):
-                    raise Conflict("This drawing belongs to a previous attachment")
+                if drawing:
+                    source = drawing["source_id"]
+                    sketch = conn.execute(
+                        """SELECT json_extract(payload_json,'$.value.source_id') FROM events
+                           WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
+                           AND json_extract(payload_json,'$.value.artifact_id')=?
+                           ORDER BY seq DESC LIMIT 1""", (session_id, source),
+                    ).fetchone()
+                    if sketch:
+                        sketch_source = sketch[0]
+                        if (sketch_source != self.latest_upload(conn, session_id)
+                                or self.latest_sketch(conn, session_id, sketch_source) != source):
+                            raise Conflict("This drawing belongs to a previous sketch revision")
+                    elif drawing.get("auto_open") and source != self.latest_upload(conn, session_id):
+                        raise Conflict("This drawing belongs to a previous attachment")
             review = PendingReview(review_id, revision, tuple(json.loads(row["artifact_ids_json"])))
             updated = apply_human_decision(review, ReviewDecision(review_id, revision, decision), active)
             conn.execute("UPDATE reviews SET decision=?,comment=? WHERE id=?",
@@ -224,16 +248,9 @@ class Jobs:
                 subject_id=review_id, revision=revision,
                 summary=f"Technician chose {decision} for {row['kind']} {revision}. {comment or ''}",
             )
-            if decision == "accept" and drawing:
-                sketch = conn.execute(
-                    """SELECT json_extract(payload_json,'$.value.source_id') FROM events
-                       WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
-                       AND json_extract(payload_json,'$.value.artifact_id')=?
-                       ORDER BY seq DESC LIMIT 1""", (session_id, drawing["source_id"]),
-                ).fetchone()
-                if sketch:
-                    self.enqueue(conn, session_id, f"original:{drawing['mesh_id']}", "simulate_reference",
-                                 {"artifact_id": drawing["mesh_id"], "source_id": sketch[0]}, revision)
+            if decision == "accept" and drawing and sketch_source:
+                self.enqueue(conn, session_id, f"original:{drawing['mesh_id']}", "simulate_reference",
+                             {"artifact_id": drawing["mesh_id"], "source_id": sketch_source}, revision)
             return updated
 
     def decide_editing(self, session_id: str, revision: str, decision: str) -> str | None:

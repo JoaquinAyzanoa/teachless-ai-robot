@@ -27,16 +27,11 @@ async def analyze_photo(
     jobs: Jobs, store: ArtifactStore, job: Job, provider, source, locale: str,
 ) -> Publication:
     with jobs.db.connect() as conn:
-        prior = conn.execute(
-            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
-               WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
-               AND json_extract(payload_json,'$.value.source_id')=? ORDER BY seq DESC LIMIT 1""",
-            (job.session_id, source["id"]),
-        ).fetchone()
+        prior = jobs.latest_sketch(conn, job.session_id, source["id"])
     previous = None
     audit = job_audit(jobs, job)
     if prior:
-        record = jobs.artifact(job.session_id, prior[0])
+        record = jobs.artifact(job.session_id, prior)
         payload = json.loads(store.path(record["path"]).read_text())
         previous = Sketch.model_validate(payload["sketch"])
         if any(isinstance(field, Unknown) for field in previous.observations):
@@ -97,13 +92,7 @@ def complete_fields(jobs: Jobs, store: ArtifactStore, job: Job) -> Publication:
     if payload["review_id"] != answer.review_id:
         raise ValueError("That clarification card is out of date")
     with jobs.db.connect() as conn:
-        latest = conn.execute(
-            """SELECT json_extract(payload_json,'$.value.review_id') FROM events
-               WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
-                 AND json_extract(payload_json,'$.value.source_id')=? ORDER BY seq DESC LIMIT 1""",
-            (job.session_id, payload["source_id"]),
-        ).fetchone()
-        if latest is None or latest[0] != answer.review_id:
+        if jobs.latest_sketch(conn, job.session_id, payload["source_id"]) != artifact["id"]:
             raise ValueError("That clarification card is out of date")
     sketch = apply_answers(Sketch.model_validate(payload["sketch"]), answer.answers)
     return publish_sketch_answers(store, job, sketch, payload, artifact["revision"])

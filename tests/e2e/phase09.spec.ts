@@ -8,7 +8,8 @@ test("one card focuses two different regions and submits both measurements", asy
       { field_id: "wall", feature_id: "wall", label: "Wall thickness", allow_through: false,
         region: { xmin: .12, ymin: .1, xmax: .2, ymax: .2 } },
       { field_id: "hole", feature_id: "hole", label: "Left hole depth", allow_through: true,
-        region: { xmin: .6, ymin: .4, xmax: .7, ymax: .6 } },
+        region: { xmin: .6, ymin: .4, xmax: .7, ymax: .6 },
+        dimension_guide: { start: { x: .6, y: .45 }, end: { x: .7, y: .45 }, line_at: { x: .6, y: .15 } } },
     ],
   };
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
@@ -40,7 +41,11 @@ test("one card focuses two different regions and submits both measurements", asy
   await expect(page.getByTestId("sketch-focus")).toHaveAttribute("x", "12");
   await page.getByRole("button", { name: "+", exact: true }).click();
   await page.getByRole("checkbox", { name: "Through hole" }).check();
-  await expect(page.getByTestId("sketch-focus")).toHaveAttribute("x", "60");
+  await expect(page.getByTestId("sketch-dimension")).toContainText("?");
+  await expect(page.getByTestId("sketch-dimension-line")).toHaveAttribute("x1", "60");
+  await expect(page.getByTestId("sketch-dimension-line")).toHaveAttribute("x2", "70");
+  await expect(page.getByTestId("sketch-dimension-line")).toHaveAttribute("y1", "7.5");
+  await expect(page.getByTestId("sketch-focus")).toHaveCount(0);
   await page.getByText("Missing measurements", { exact: true }).locator("..").getByRole("button", { name: "Send" }).click();
   await expect.poll(() => submitted).toMatchObject({ kind: "answer_fields", payload: {
     answers: { wall: { kind: "numeric", value: 20, unit: "mm" }, hole: { kind: "through" } },
@@ -60,6 +65,10 @@ test("a stopped sketch reconstruction shows what to fix and a verified plan open
     const snapshot = await (await route.fetch()).json();
     const events = [
       event("artifact.uploaded", { artifact_id: "photo", kind: "jpeg", filename: "sketch.jpg" }),
+      event("sketch.ready", { artifact_id: "old-sketch", source_id: "photo", image_id: "photo",
+        image_size: [100, 50], missing: [] }),
+      event("drawing.ready", { source_id: "old-sketch", revision_id: "old-r1", drawing_id: "old-drawing" }),
+      event("review.requested", { review_id: "old-review", revision_id: "old-r1", kind: "original_drawing" }),
       event("sketch.ready", { artifact_id: "sketch", source_id: "photo", image_id: "photo",
         image_size: [100, 50], missing: [] }),
       event("job.queued", { operation: "build_original" }, true),
@@ -105,5 +114,6 @@ test("a stopped sketch reconstruction shows what to fix and a verified plan open
   await page.reload();
   await expect(workspace.getByRole("button", { name: "Return to source" })).toBeVisible();
   await expect(workspace.getByRole("link", { name: "Download SVG" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accept", exact: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
 });

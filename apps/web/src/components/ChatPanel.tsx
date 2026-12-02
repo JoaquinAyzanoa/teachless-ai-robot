@@ -112,6 +112,15 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const showEditingReview = acceptedVariant && !editingInProgress && finishedAt === undefined && !rulesAlreadyReviewed;
   const activeSketch = [...attachmentEvents].reverse().map(({ event }) => custom(event, "sketch.ready"))
     .find((value) => value?.source_id === attachment?.artifact_id) as Sketch | undefined;
+  const sketchIds = new Set(events.flatMap(({ event }) => {
+    const sketch = custom(event, "sketch.ready");
+    return sketch ? [sketch.artifact_id] : [];
+  }));
+  const olderSketchDrawings = new Set(events.flatMap(({ event }) => {
+    const drawing = custom(event, "drawing.ready");
+    return drawing && drawing.source_id !== activeSketch?.artifact_id && sketchIds.has(drawing.source_id)
+      ? [drawing.revision_id] : [];
+  }));
   const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
   const placeholder = activeSketch?.missing.length ? copy.sketchReplyPlaceholder : copy.placeholder;
 
@@ -239,6 +248,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const requested = custom(event, "review.requested");
         const review = requested && reviews.get(requested.review_id);
         if (review && (unattended.has(review.revision_id) ||
+            (!review.decision && olderSketchDrawings.has(review.revision_id)) ||
             (!review.decision && review.kind === "variant_drawing" && variants.get(review.revision_id) !== revision) ||
             (!review.decision && review.source_id && review.source_id !== attachment?.artifact_id))) return null;
         return review ? <ReviewCard key={seq} review={review} copy={copy}

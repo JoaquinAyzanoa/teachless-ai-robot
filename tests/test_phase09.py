@@ -10,6 +10,7 @@ from backend.app.api.catalog import service_jobs
 from backend.app.api.main import app
 from backend.app.domain.sketch import Numeric, Sketch, Unknown
 from backend.app.storage.artifacts import ArtifactStore
+from backend.app.storage.jobs import Conflict
 from backend.app.tools.sketch import orient
 from backend.app.worker import run_job
 from backend.app.workflows.publish import publish
@@ -62,6 +63,7 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
                          files={"file": ("drawing.png", photo.getvalue())}).json()
     jobs = service_jobs()
     store = ArtifactStore(tmp_path)
+    guide = {"start": {"x": .6, "y": .5}, "end": {"x": .7, "y": .5}, "line_at": {"x": .6, "y": .35}}
 
     class Vision:
         async def complete(self, prompt, messages, tools):
@@ -74,6 +76,7 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
                      "label": "Wall thickness", "region": dict(xmin=.1, ymin=.1, xmax=.2, ymax=.2)},
                     {"kind": "unknown", "field_id": "left-depth", "feature_id": "left",
                      "label": "Left hole depth", "allow_through": True,
+                     "dimension_guide": guide,
                      "region": dict(xmin=.5, ymin=.5, xmax=.6, ymax=.6)},
                     {"kind": "numeric", "field_id": "right-depth", "feature_id": "right",
                      "label": "Right hole depth", "value": 8, "unit": "mm",
@@ -86,6 +89,8 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
     publish(jobs, job, asyncio.run(run_job(jobs, store, job, Vision())))
     card = jobs.events(session_id)[-2]["payload"]["value"]
     assert {item["field_id"] for item in card["missing"]} == {"thickness", "left-depth"}
+    hole, = [item for item in card["missing"] if item["field_id"] == "left-depth"]
+    assert hole["dimension_guide"] == {**guide, "kind": "distance"}
     answers = {
         "artifact_id": card["artifact_id"], "review_id": card["review_id"],
         "answers": {"thickness": {"kind": "numeric", "value": 2, "unit": "cm"},
@@ -116,6 +121,7 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
             "answers": {"thickness": answers["answers"]["thickness"]}, "question": "Does the left hole go through?",
         })
         assert [f["field_id"] for f in part.events[1]["value"]["missing"]] == ["left-depth"]
+        assert part.events[1]["value"]["missing"][0]["dimension_guide"] == hole["dimension_guide"]
         assert jobs.claim() is None
         output = send_reply("depth", "The left hole goes through.", {
             "answers": {"left-depth": answers["answers"]["left-depth"]},
@@ -148,3 +154,26 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
                 {"message": "Read the revised measurements", "artifact_id": upload["artifact_id"]}, None)
     next_sketch = asyncio.run(run_job(jobs, store, jobs.claim(), CorrectionVision()))
     assert next_sketch.events[0]["value"]["missing"] == []
+
+
+def test_only_the_drawing_from_the_latest_sketch_can_be_approved(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    jobs = service_jobs()
+    session = jobs.create_session()
+    with jobs.db.transaction() as conn:
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded",
+                                   "value": {"artifact_id": "photo"}})
+        for revision in ("first", "corrected"):
+            sketch = f"sketch-{revision}"
+            jobs.event(conn, session, {"type": "CUSTOM", "name": "sketch.ready",
+                                       "value": {"source_id": "photo", "artifact_id": sketch}})
+            jobs.event(conn, session, {"type": "CUSTOM", "name": "drawing.ready",
+                                       "value": {"source_id": sketch, "revision_id": revision, "mesh_id": f"mesh-{revision}"}})
+            conn.execute(
+                "INSERT INTO reviews(id,session_id,revision,kind,artifact_ids_json) VALUES(?,?,?,?,?)",
+                (f"review-{revision}", session, revision, "original_drawing", json.dumps([f"mesh-{revision}"])),
+            )
+    with pytest.raises(Conflict, match="previous sketch revision"):
+        jobs.decide(session, "review-first", "first", "accept", None)
+    assert jobs.decide(session, "review-corrected", "corrected", "accept", None) == "corrected"
+    assert jobs.claim().payload == {"artifact_id": "mesh-corrected", "source_id": "photo"}

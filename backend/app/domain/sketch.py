@@ -48,9 +48,28 @@ class Through(Measure):
     source: Literal["drawing", "technician"] = "drawing"
 
 
+class SketchPoint(Contract):
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
+class SketchDimensionGuide(Contract):
+    start: SketchPoint
+    end: SketchPoint
+    line_at: SketchPoint | None = None
+    kind: Literal["distance", "diameter"] = "distance"
+
+    @model_validator(mode="after")
+    def distinct_endpoints(self):
+        if self.start == self.end:
+            raise ValueError("A dimension needs two distinct anchors")
+        return self
+
+
 class Unknown(Measure):
     kind: Literal["unknown"]
     allow_through: bool = False
+    dimension_guide: SketchDimensionGuide | None = None
 
 
 Observation = Annotated[Numeric | Through | Unknown, Field(discriminator="kind")]
@@ -108,6 +127,7 @@ def apply_answers(sketch: Sketch, answers: dict[str, Answer], *, partial=False) 
         if isinstance(answer, ThroughAnswer) and not item.allow_through:
             raise ValueError("Through-hole is unavailable for this measure")
         observations.append(TypeAdapter(Observation).validate_python({
-            **item.model_dump(exclude={"allow_through"}), **answer.model_dump(), "source": "technician",
+            **item.model_dump(exclude={"allow_through", "dimension_guide"}),
+            **answer.model_dump(), "source": "technician",
         }))
     return Sketch(views=sketch.views, observations=tuple(observations))
