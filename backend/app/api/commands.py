@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
 
-from backend.app.api.catalog import service_jobs
+from backend.app.api.catalog import ProgramSelection, service_jobs
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import CorrectRule
 from backend.app.domain.rules import ReviewRules
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/v1/sessions")
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "correct_simulation", "release"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "correct_simulation", "release"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -79,6 +79,16 @@ def command(session_id: str, value: Command):
                     conn.execute("UPDATE sessions SET context_json=? WHERE id=?",
                                  (encode(context), session_id))
                 return {"locale": locale}
+            case "select_program":
+                selection = ProgramSelection.model_validate(value.payload).resolve()
+                with jobs.db.transaction() as conn:
+                    context = json.loads(jobs.session_row(conn, session_id)["context_json"])
+                    context.update(selection)
+                    conn.execute("UPDATE sessions SET context_json=? WHERE id=?", (encode(context), session_id))
+                    seq = jobs.event(conn, session_id, {
+                        "type": "CUSTOM", "name": "session.selection", "value": selection,
+                    })
+                return {"selection": selection, "seq": seq}
             case "chat":
                 chat = Chat.model_validate(value.payload)
                 if not chat.message.strip():

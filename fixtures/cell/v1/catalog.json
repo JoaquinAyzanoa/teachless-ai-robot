@@ -2,7 +2,7 @@
   "cell_version":"cell-v1",
   "program_id":"reference-pick-place",
   "robots":[
-    {"id":"arm-a","label":"Arm A","programs":[{"id":"load-a","label":"Load fixture"},{"id":"transfer-a","label":"Part transfer"}]},
-    {"id":"arm-b","label":"Arm B","programs":[{"id":"load-b","label":"Load fixture"},{"id":"transfer-b","label":"Part transfer"}]}
+    {"id":"arm-a","label":"UR5e · Assembly Cell 01","programs":[{"id":"load-a","label":"Load fixture"},{"id":"transfer-a","label":"Part transfer"}]},
+    {"id":"arm-b","label":"UR5e · Transfer Station 02","programs":[{"id":"load-b","label":"Load fixture"},{"id":"transfer-b","label":"Part transfer"}]}
   ]
 }

@@ -3,7 +3,8 @@ import type { BaseEvent } from "@ag-ui/core";
 export type Locale = "en" | "de";
 export type Robot = { id: string; label: string; programs: { id: string; label: string }[] };
 export type Attachment = { artifact_id: string; kind: string; filename: string; revision_id: string };
-export type SessionContext = {
+export type ProgramSelection = { robot_id: string; program_id: string };
+export type SessionContext = ProgramSelection & {
   robot_label: string;
   program_label: string;
   locale: Locale;
@@ -39,10 +40,10 @@ export function post<T>(path: string, data: unknown): Promise<T> {
   });
 }
 
-export function command(
+export function command<T = { job_id?: string; active_revision?: string | null }>(
   session: string, kind: string, payload: object, revision: string | null, id: string = crypto.randomUUID(),
 ) {
-  return post<{ job_id?: string; active_revision?: string | null }>(`/sessions/${session}/commands`, {
+  return post<T>(`/sessions/${session}/commands`, {
     command_id: id, kind, payload, revision_id: revision,
   });
 }

@@ -47,3 +47,34 @@ def test_artifacts_are_session_scoped_and_validated(monkeypatch, tmp_path):
     artifact = reply.json()["artifact_id"]
     assert client.get(f"/api/v1/sessions/{first}/artifacts/{artifact}").content == b"ISO-10303-21;\n"
     assert client.get(f"/api/v1/sessions/{second}/artifacts/{artifact}").status_code == 404
+
+
+def test_switching_selection_updates_context_without_resetting_the_session(monkeypatch, tmp_path):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    client = TestClient(app)
+    jobs = service_jobs()
+    session = jobs.create_session({"robot_id": "arm-a", "program_id": "load-a", "locale": "de"},
+                                  revision="approved")
+    url = f"/api/v1/sessions/{session}"
+    jobs.submit(session, "existing-job", "status_probe", {}, "approved")
+    before = client.get(url).json()
+
+    choice = {"command_id": "change", "kind": "select_program", "payload": {
+        "robot_id": "arm-b", "program_id": "transfer-b",
+    }}
+    reply = client.post(f"{url}/commands", json=choice)
+    assert reply.status_code == 202
+    snapshot = client.get(url).json()
+    assert snapshot["active_revision"] == "approved"
+    assert snapshot["context"]["locale"] == "de"
+    assert snapshot["context"]["robot_label"] == "UR5e · Transfer Station 02"
+    assert snapshot["context"]["reference_program_id"] == "reference-pick-place"
+    assert snapshot["events"][:-1] == before["events"]
+    event = snapshot["events"][-1]
+    assert event["seq"] == reply.json()["seq"]
+    assert event["event"]["name"] == "session.selection"
+    assert event["event"]["value"]["program_id"] == "transfer-b"
+
+    choice["payload"]["program_id"] = "load-a"
+    assert client.post(f"{url}/commands", json=choice).status_code == 422
+    assert client.get(url).json() == snapshot
