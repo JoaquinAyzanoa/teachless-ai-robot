@@ -25,6 +25,31 @@ def test_exif_orientation_applies_to_uploaded_working_image(tmp_path):
         assert work.size == (10, 20)
 
 
+def test_upload_accepts_a_jpeg_with_an_auxiliary_image(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    client = TestClient(app)
+    session_id = client.post("/api/v1/sessions",
+                             json={"robot_id": "arm-a", "program_id": "load-a"}).json()["session_id"]
+    photo = io.BytesIO()
+    Image.new("RGB", (90, 50)).save(
+        photo, "MPO", save_all=True, append_images=[Image.new("RGB", (30, 20))],
+    )
+    with Image.open(io.BytesIO(photo.getvalue())) as image:
+        assert image.format == "MPO"
+
+    url = f"/api/v1/sessions/{session_id}"
+    upload = client.post(f"{url}/uploads", files={"file": ("drawing.jpg", photo.getvalue(), "image/jpeg")})
+    assert upload.status_code == 201, upload.text
+    data = upload.json()
+    assert data["kind"] == "jpeg" and data["filename"] == "drawing.jpg"
+    original = client.get(f"{url}/artifacts/{data['artifact_id']}")
+    assert original.headers["content-type"] == "image/jpeg"
+    assert original.content == photo.getvalue()
+
+    row = service_jobs().artifact(session_id, data["artifact_id"])
+    assert orient(ArtifactStore(tmp_path).path(row["path"]), tmp_path / "oriented.png") == (90, 50)
+
+
 def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, monkeypatch):
     monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
     client = TestClient(app)

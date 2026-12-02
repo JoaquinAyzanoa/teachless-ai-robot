@@ -23,10 +23,12 @@ def identify(path: Path) -> str:
             return "step"
     try:
         with Image.open(path) as image:
-            if image.format not in ("PNG", "JPEG", "WEBP"):
+            # A JPEG can carry auxiliary images and be identified by Pillow as MPO.
+            image_format = "JPEG" if image.format == "MPO" else image.format
+            if image_format not in ("PNG", "JPEG", "WEBP"):
                 raise ValueError("Choose a STEP, PNG, JPEG or WebP file")
             image.verify()
-            return image.format.lower()
+            return image_format.lower()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
         raise ValueError("Choose a valid STEP, PNG, JPEG or WebP file") from error
 
