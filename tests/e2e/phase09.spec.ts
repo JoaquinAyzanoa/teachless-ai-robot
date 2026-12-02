@@ -29,6 +29,13 @@ test("one card focuses two different regions and submits both measurements", asy
     await route.fulfill({ status: 202, json: { job_id: "answer-test" } });
   });
   await page.goto("/");
+  await expect(page.getByText("Could you confirm these measurements?", { exact: false })).toBeVisible();
+  const reply = page.getByRole("textbox", { name: "Reply with a measurement and its reference edge…" });
+  await reply.fill("The wall is 20 mm.");
+  await reply.press("Enter");
+  await expect.poll(() => submitted).toMatchObject({
+    kind: "chat", payload: { message: "The wall is 20 mm.", artifact_id: "photo" },
+  });
   await page.getByRole("spinbutton", { name: "Wall thickness" }).fill("20");
   await expect(page.getByTestId("sketch-focus")).toHaveAttribute("x", "12");
   await page.getByRole("button", { name: "+", exact: true }).click();

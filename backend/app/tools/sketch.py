@@ -1,11 +1,12 @@
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
 from PIL import Image, ImageOps
 
-from backend.app.agents.cad.read_sketch import observe
+from backend.app.agents.cad.read_sketch import interpret_sketch_reply, observe
 from backend.app.domain.sketch import Sketch, SketchAnswers, Unknown, apply_answers
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.jobs import Job, Jobs
@@ -25,9 +26,6 @@ def orient(original: Path, target: Path) -> tuple[int, int]:
 async def analyze_photo(
     jobs: Jobs, store: ArtifactStore, job: Job, provider, source, locale: str,
 ) -> Publication:
-    jobs.stage(job, "read_sketch")
-    path = store.attempt_dir(job.id, job.attempt) / "oriented.png"
-    width, height = await asyncio.to_thread(orient, store.path(source["path"]), path)
     with jobs.db.connect() as conn:
         prior = conn.execute(
             """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
@@ -36,11 +34,34 @@ async def analyze_photo(
             (job.session_id, source["id"]),
         ).fetchone()
     previous = None
+    audit = job_audit(jobs, job)
     if prior:
         record = jobs.artifact(job.session_id, prior[0])
-        previous = Sketch.model_validate(json.loads(store.path(record["path"]).read_text())["sketch"])
+        payload = json.loads(store.path(record["path"]).read_text())
+        previous = Sketch.model_validate(payload["sketch"])
+        if any(isinstance(field, Unknown) for field in previous.observations):
+            jobs.stage(job, "answer_sketch")
+            interpreted = await interpret_sketch_reply(provider, previous, job.payload["message"], locale, audit)
+            if not interpreted.reread:
+                try:
+                    updated = apply_answers(previous, interpreted.answers, partial=True)
+                except ValueError:
+                    question = interpreted.question.strip() or (
+                        "Können Sie die offenen Maße in der Karte bestätigen?"
+                        if locale == "de" else "Could you confirm the measurements listed in the card?"
+                    )
+                    return Publication(events=({"type": "CUSTOM", "name": "chat.reply",
+                                               "value": {"text": question, "author": "cad"}},))
+                result = publish_sketch_answers(store, job, updated, payload, record["revision"])
+                if interpreted.question.strip() and any(isinstance(field, Unknown) for field in updated.observations):
+                    return replace(result, events=(*result.events, {"type": "CUSTOM", "name": "chat.reply",
+                                   "value": {"text": interpreted.question.strip(), "author": "cad"}}))
+                return result
+    jobs.stage(job, "read_sketch")
+    path = store.attempt_dir(job.id, job.attempt) / "oriented.png"
+    width, height = await asyncio.to_thread(orient, store.path(source["path"]), path)
     sketch = await observe(provider, path.read_bytes(), job.payload["message"], locale,
-                           job_audit(jobs, job), previous=previous)
+                           audit, previous=previous)
     oriented = store.seal(path, source["revision"], "png")
     return sketch_publication(
         store, job, sketch, oriented.id, source["id"], (width, height),
@@ -85,11 +106,15 @@ def complete_fields(jobs: Jobs, store: ArtifactStore, job: Job) -> Publication:
         if latest is None or latest[0] != answer.review_id:
             raise ValueError("That clarification card is out of date")
     sketch = apply_answers(Sketch.model_validate(payload["sketch"]), answer.answers)
+    return publish_sketch_answers(store, job, sketch, payload, artifact["revision"])
+
+
+def publish_sketch_answers(store, job, sketch, payload, revision):
     result = sketch_publication(
         store, job, sketch, payload["image_id"], payload["source_id"],
-        payload["image_size"], artifact["revision"],
+        payload["image_size"], revision,
     )
     return Publication(result.artifacts, events=(
-        {"type": "CUSTOM", "name": "sketch.answered", "value": {"review_id": answer.review_id}},
+        {"type": "CUSTOM", "name": "sketch.answered", "value": {"review_id": payload["review_id"]}},
         *result.events,
     ))

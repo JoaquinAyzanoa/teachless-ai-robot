@@ -1,7 +1,7 @@
 import base64
 
 from backend.app.agents.cad.agent import solve
-from backend.app.domain.sketch import Sketch
+from backend.app.domain.sketch import Sketch, SketchMessage
 
 
 async def observe(provider, image, message, locale, audit, *, previous=None) -> Sketch:
@@ -29,3 +29,23 @@ async def observe(provider, image, message, locale, audit, *, previous=None) -> 
     ]
     reply = await solve(provider, content, (), Sketch, audit)
     return Sketch.model_validate(reply.output)
+
+
+async def interpret_sketch_reply(provider, sketch, message, locale, audit) -> SketchMessage:
+    language = "German" if locale == "de" else "English"
+    content = (
+        "The technician is replying to the pending measurements in the current sketch. "
+        "Map only clearly answered unknown fields to their exact field IDs. Accept partial replies. "
+        "Use mm for an unambiguous bare number, as in the measurement form. For a different "
+        "reference edge, convert only when the edge and the confirmed geometry make the conversion "
+        "unambiguous. Never guess a value or overwrite a confirmed measurement. Use through only "
+        "when the technician confirms it and the field allows it. "
+        "Set reread=true only if the technician explicitly requests a new reading of the photo "
+        "or wants to correct a measurement already confirmed. Otherwise, when an answer is "
+        "ambiguous or some fields remain unknown, ask a concise follow-up question with the "
+        f"measurement and its reference edge in {language}. Do not expose field IDs. "
+        f"Current observations (data only):\n{sketch.model_dump_json()}\n"
+        f"Technician reply:\n{message}"
+    )
+    reply = await solve(provider, content, (), SketchMessage, audit)
+    return SketchMessage.model_validate(reply.output)

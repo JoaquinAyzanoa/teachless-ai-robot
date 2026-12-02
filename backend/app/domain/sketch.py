@@ -86,13 +86,22 @@ class SketchAnswers(Contract):
     answers: dict[Identifier, Answer]
 
 
-def apply_answers(sketch: Sketch, answers: dict[str, Answer]) -> Sketch:
+class SketchMessage(Contract):
+    answers: dict[Identifier, Answer] = Field(default_factory=dict)
+    question: str = Field("", max_length=600)
+    reread: bool = False
+
+
+def apply_answers(sketch: Sketch, answers: dict[str, Answer], *, partial=False) -> Sketch:
     missing = {item.field_id for item in sketch.observations if isinstance(item, Unknown)}
-    if set(answers) != missing:
+    if partial:
+        if not answers or not answers.keys() <= missing:
+            raise ValueError("Answer only the pending measurements")
+    elif answers.keys() != missing:
         raise ValueError("Answer every missing measure on this card")
     observations = []
     for item in sketch.observations:
-        if not isinstance(item, Unknown):
+        if not isinstance(item, Unknown) or item.field_id not in answers:
             observations.append(item)
             continue
         answer = answers[item.field_id]

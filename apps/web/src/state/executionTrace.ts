@@ -47,6 +47,7 @@ export function traceTitle(activity: Activity, copy: Copy) {
   if (activity.capacityBlocked) return copy.checkCapacity;
   const operation = activity.operation ?? "";
   if (operation === "chat" && activity.actor === "cad") {
+    if (activity.action === "answer_sketch") return copy.answerSketch;
     return activity.action === "read_sketch" ? copy.readSketch : copy.originalDrawing;
   }
   return copy[operationLabels[operation] ?? actorLabels[activity.actor]];
@@ -75,6 +76,7 @@ const cadStages: Partial<Record<string, [keyof Copy, string?]>> = {
 
 const stages: Partial<Record<string, [keyof Copy, Actor, string?]>> = {
   director_reply: ["directorReply", "director", "Claude"], read_sketch: ["readSketch", "cad", "Claude"],
+  answer_sketch: ["answerSketch", "cad", "Claude"],
   interpret_edit: ["interpretEdit", "cad", "Claude"], plan_variant: ["planVariant", "cad", "Claude"],
   build_variant: ["buildVariant", "cad", "CadQuery"], verify_variant: ["verifyVariant", "cad", "OCP"],
   draw_variant: ["drawVariant", "cad", "OCP · SVG"], test_holdout: ["testHoldout", "rules"],
@@ -192,7 +194,8 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       state.steps.push(step);
       if (step.actor && (state.operation === "chat" || step.kind === "handoff")) state.actor = step.actor;
     }
-    if (custom(event, "workflow.stage")?.stage === "read_sketch") state.action = "read_sketch";
+    const stage = custom(event, "workflow.stage")?.stage;
+    if (stage === "read_sketch" || stage === "answer_sketch") state.action = stage;
     if (custom(event, "candidate.pending")?.evidence_revision_id) state.capacityBlocked = true;
     const reconstruction = custom(event, "cad.reconstructed");
     if (reconstruction?.passed === false) state.cadBlocked = { stopReason: reconstruction.stop_reason };

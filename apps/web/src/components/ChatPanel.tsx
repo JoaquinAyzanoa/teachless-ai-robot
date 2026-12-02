@@ -18,11 +18,12 @@ import { EditingReview } from "./EditingReview";
 import { ChatActivity, TraceIcon } from "./ChatActivity";
 import { actorLabels, chatActivity } from "../state/executionTrace";
 
-function Message({ text, user, copy }: { text: string; user?: boolean; copy: Copy }) {
-  return <article className={`message ${user ? "user" : "assistant"}`} aria-label={user ? copy.you : copy.director}>
-    {!user && <span className="message-author-icon"><TraceIcon name="director" size={17} /></span>}
+function Message({ text, user, copy, cad }: { text: string; user?: boolean; copy: Copy; cad?: boolean }) {
+  const author = user ? copy.you : cad ? copy.cadAgent : copy.director;
+  return <article className={`message ${user ? "user" : "assistant"}`} aria-label={author}>
+    {!user && <span className="message-author-icon"><TraceIcon name={cad ? "cad" : "director"} size={17} /></span>}
     <div className="message-content">
-      <span className="message-author">{user ? copy.you : copy.director}</span>
+      <span className="message-author">{author}</span>
       <p>{text}</p>
     </div>
   </article>;
@@ -112,6 +113,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const activeSketch = [...attachmentEvents].reverse().map(({ event }) => custom(event, "sketch.ready"))
     .find((value) => value?.source_id === attachment?.artifact_id) as Sketch | undefined;
   const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
+  const placeholder = activeSketch?.missing.length ? copy.sketchReplyPlaceholder : copy.placeholder;
 
   async function invoke(kind: string, payload: object) {
     setError(null);
@@ -227,7 +229,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             focus={onSketchFocus} />;
         }
         if (user || response || editing || activity) return <Fragment key={seq}>
-          {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />}
+          {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)}
+            user={!!user} copy={copy} cad={response?.author === "cad"} />}
           {editing && <Message text={editing.decision === "finish" ? copy.editingFinishedMessage : copy.editingContinuedMessage} user copy={copy} />}
           {activity && !(activity.operation === "validate_batch" && activity.state === "completed" && activity.progress) &&
             <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
@@ -256,7 +259,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
     </div>
     <form className="compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <textarea aria-label={copy.placeholder} placeholder={copy.placeholder} value={draft} onChange={(event) => setDraft(event.target.value)}
+      <textarea aria-label={placeholder} placeholder={placeholder} value={draft} onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

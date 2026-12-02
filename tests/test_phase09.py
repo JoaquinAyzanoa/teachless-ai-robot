@@ -50,7 +50,8 @@ def test_upload_accepts_a_jpeg_with_an_auxiliary_image(tmp_path, monkeypatch):
     assert orient(ArtifactStore(tmp_path).path(row["path"]), tmp_path / "oriented.png") == (90, 50)
 
 
-def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reply_in_chat", [False, True])
+def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, monkeypatch, reply_in_chat):
     monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
     client = TestClient(app)
     session_id = client.post("/api/v1/sessions",
@@ -90,10 +91,40 @@ def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, mo
         "answers": {"thickness": {"kind": "numeric", "value": 2, "unit": "cm"},
                     "left-depth": {"kind": "through"}},
     }
-    jobs.submit(session_id, "resolve", "answer_fields", answers, None)
-    job = jobs.claim()
-    output = asyncio.run(run_job(jobs, store, job))
-    publish(jobs, job, output)
+    if reply_in_chat:
+        def send_reply(command_id, message, result):
+            class ChatVision:
+                async def complete(self, prompt, messages, tools):
+                    context = messages[0]["content"]
+                    assert isinstance(context, str) and message in context
+                    assert "confirmed measurement" in context
+                    return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "reply",
+                                        "input": result}]
+
+            jobs.submit(session_id, command_id, "chat", {"message": message, "artifact_id": upload["artifact_id"]}, None)
+            job = jobs.claim()
+            publication = asyncio.run(run_job(jobs, store, job, ChatVision()))
+            assert publish(jobs, job, publication) == "completed"
+            return publication
+
+        unclear = send_reply("ambiguous", "It is 20 mm from that side.", {
+            "question": "Which measurement does 20 mm refer to?",
+        })
+        assert not unclear.artifacts
+        assert unclear.events[0]["value"] == {"text": "Which measurement does 20 mm refer to?", "author": "cad"}
+        part = send_reply("thickness", "The wall is 2 cm.", {
+            "answers": {"thickness": answers["answers"]["thickness"]}, "question": "Does the left hole go through?",
+        })
+        assert [f["field_id"] for f in part.events[1]["value"]["missing"]] == ["left-depth"]
+        assert jobs.claim() is None
+        output = send_reply("depth", "The left hole goes through.", {
+            "answers": {"left-depth": answers["answers"]["left-depth"]},
+        })
+    else:
+        jobs.submit(session_id, "resolve", "answer_fields", answers, None)
+        job = jobs.claim()
+        output = asyncio.run(run_job(jobs, store, job))
+        publish(jobs, job, output)
     resolved = json.loads(store.path(output.artifacts[0].path).read_bytes())
     sketch = Sketch.model_validate(resolved["sketch"])
     assert not any(isinstance(item, Unknown) for item in sketch.observations)
