@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from backend.app.storage.artifacts import Artifact
-from backend.app.storage.jobs import Job, Jobs, encode
+from backend.app.storage.jobs import INDEPENDENT_JOBS, Job, Jobs, encode
 
 
 @dataclass(frozen=True)
@@ -22,9 +22,9 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             return row["state"]
         if row["cancel_requested"]:
             state = "cancelled"
-        elif job.operation not in {"preview_step", "redraw_sheet"} and session["active_revision"] != job.source_revision:
+        elif job.operation not in INDEPENDENT_JOBS and session["active_revision"] != job.source_revision:
             state = "superseded"
-        elif (job.operation == "build_step_original"
+        elif (job.operation in {"chat", "prepare_step_simulation"} and job.payload.get("artifact_id")
               and jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]):
             state = "superseded"
         elif result is None:
@@ -79,15 +79,6 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                     value = event["value"]
                     jobs.enqueue(conn, job.session_id, f"simulate:{value['artifact_id']}", "validate_batch",
                                  {"artifact_id": value["artifact_id"]}, job.source_revision)
-                if event.get("name") == "mesh.ready":
-                    value = event["value"]
-                    source_id = value["source_id"]
-                    if source_id == jobs.latest_upload(conn, job.session_id):
-                        jobs.enqueue(conn, job.session_id, f"original:{value['artifact_id']}", "simulate_reference",
-                                     {"artifact_id": value["artifact_id"], "source_id": source_id},
-                                     session["active_revision"])
-                        jobs.enqueue(conn, job.session_id, f"step-drawing:{source_id}", "build_step_original",
-                                     {"artifact_id": source_id}, session["active_revision"])
                 if event.get("name") in {"rules.reviewed", "rules.corrected"}:
                     artifact_id = event["value"]["artifact_id"]
                     jobs.enqueue(conn, job.session_id, f"compile:{artifact_id}", "compile_candidate",
@@ -114,10 +105,12 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                     (review_id, job.session_id, revision, job.source_revision,
                      result.review_kind, encode(ids)),
                 )
+                source_id = next((event["value"]["source_id"] for event in result.events
+                                  if event.get("name") == "drawing.ready"), None)
                 jobs.event(conn, job.session_id, {"type": "CUSTOM", "name": "review.requested", "value": {
                     "review_id": review_id, "revision_id": revision,
                     "kind": result.review_kind, "artifact_ids": ids,
-                    **({"source_id": job.payload["artifact_id"]} if job.operation == "build_step_original" else {}),
+                    **({"source_id": source_id} if job.operation == "chat" and result.review_kind == "original_drawing" and source_id else {}),
                 }}, job.id, job.attempt)
         detail = error or (result.detail if result else "")
         conn.execute("UPDATE jobs SET state=?,detail=? WHERE id=?",

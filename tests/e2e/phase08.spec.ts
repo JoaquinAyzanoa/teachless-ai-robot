@@ -6,6 +6,15 @@ test("the imported STEP renders on a rotatable canvas", async ({ page }) => {
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
   const canvas = page.locator("canvas[aria-label='3D part']");
   await expect(canvas).toBeVisible({ timeout: 15_000 });
+  const workspace = page.getByRole("region", { name: "Workspace" });
+  await expect(workspace.getByText("3D preview · Send a message to start CAD")).toBeVisible();
+  await expect(workspace.getByRole("button", { name: "Show drawing" })).toHaveCount(0);
+  await expect(workspace.getByRole("button", { name: "Play original simulation" })).toHaveCount(0);
+  const sessionId = await page.evaluate(() => sessionStorage.getItem("teachless-session"));
+  const snapshot = await (await page.request.get(`/api/v1/sessions/${sessionId}`)).json();
+  const queued = snapshot.events.flatMap(({ event }: { event: { name?: string; value?: { operation: string } } }) =>
+    event.name === "job.queued" ? [event.value?.operation] : []);
+  expect(queued).toEqual(["preview_step"]);
   const start = await canvas.screenshot();
   const bounds = await canvas.boundingBox();
   if (!bounds) throw new Error("Missing viewport bounds");

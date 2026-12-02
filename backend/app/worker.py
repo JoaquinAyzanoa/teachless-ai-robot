@@ -16,6 +16,31 @@ from backend.app.workflows.publish import Publication, publish
 logger = logging.getLogger(__name__)
 
 
+def step_drawing_decision(conn, session_id, source_id, active_revision):
+    row = conn.execute(
+        """SELECT r.decision FROM reviews AS r JOIN events AS e
+           ON e.session_id=r.session_id AND json_extract(e.payload_json,'$.value.revision_id')=r.revision
+           WHERE r.session_id=? AND r.kind='original_drawing'
+           AND json_extract(e.payload_json,'$.name')='drawing.ready'
+           AND json_extract(e.payload_json,'$.value.source_id')=?
+           AND (r.decision='accept' OR (r.decision IS NULL AND r.source_revision IS ?
+                AND (json_extract(e.payload_json,'$.value.requested_in_chat')=1
+                     OR NOT COALESCE(json_extract(e.payload_json,'$.value.auto_open'),0))))
+           ORDER BY r.decision='accept' DESC, e.seq DESC LIMIT 1""",
+        (session_id, source_id, active_revision),
+    ).fetchone()
+    return "new" if row is None else row["decision"] or "pending"
+
+
+async def reconstruct_original(jobs, store, job, artifact, provider, prior, revision):
+    from backend.app.agents.cad.reconstruct import reconstruct
+
+    return await finish_specialist(
+        "cad", job, revision,
+        lambda: reconstruct(jobs, store, job, artifact, provider, context=prior),
+    )
+
+
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
     if job.operation == "prepare_release":
         from backend.app.workflows.release import prepare_release
@@ -29,9 +54,18 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.workflows.validate_batch import apply_correction
 
         return apply_correction(jobs, store, job)
+    if job.operation == "prepare_step_simulation":
+        from backend.app.workflows.reference_playback import prepare_step_simulation
+
+        return await prepare_step_simulation(jobs, store, job)
     if job.operation == "simulate_reference":
         from backend.app.workflows.reference_playback import original_playback
 
+        if source_id := job.payload.get("source_id"):
+            with jobs.db.connect() as conn:
+                command_id = jobs.job_row(conn, job.session_id, job.id)["command_id"]
+            if command_id == f"original:{job.payload['artifact_id']}" and jobs.artifact(job.session_id, source_id)["kind"] == "step":
+                return Publication()
         return await original_playback(jobs, store, job)
     if job.operation == "compile_candidate":
         from backend.app.workflows.compile_candidate import compile_candidate
@@ -57,13 +91,16 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.tools.geometry import preview_step
 
         return await preview_step(jobs, store, job)
-    if job.operation in {"discover_rules", "edit_parameter", "build_original", "build_step_original", "chat"}:
+    if job.operation == "build_step_original":
+        # Previous releases queued a reconstruction at upload time.
+        return Publication()
+    if job.operation in {"discover_rules", "edit_parameter", "build_original", "chat"}:
         with jobs.db.connect() as conn:
             session = jobs.session_row(conn, job.session_id)
-            if job.operation == "build_step_original" and (
-                session["active_revision"] != job.source_revision
-                or jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]
-            ):
+            if session["active_revision"] != job.source_revision:
+                return Publication()
+            if (job.operation == "chat" and job.payload.get("artifact_id")
+                    and jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]):
                 return Publication()
         if provider is None:
             raise RuntimeError("Claude provider is unavailable")
@@ -97,36 +134,22 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         artifact_id = job.payload.get("artifact_id")
         if artifact_id:
             artifact = jobs.artifact(job.session_id, artifact_id)
-            build_original = job.operation in {"build_original", "build_step_original"}
-            if not build_original and artifact["kind"] == "step" and revision is None:
+            if job.operation == "build_original":
+                return await reconstruct_original(jobs, store, job, artifact, provider, await notes("cad", message), revision)
+            if artifact["kind"] == "step":
                 with jobs.db.connect() as conn:
-                    queued = conn.execute(
-                        "SELECT state FROM jobs WHERE session_id=? AND command_id=?",
-                        (job.session_id, f"step-drawing:{artifact_id}"),
-                    ).fetchone()
-                    awaiting_review = conn.execute(
-                        """SELECT 1 FROM reviews AS r JOIN events AS e
-                           ON e.session_id=r.session_id AND json_extract(e.payload_json,'$.value.revision_id')=r.revision
-                           WHERE r.session_id=? AND r.kind='original_drawing' AND r.decision IS NULL
-                           AND json_extract(e.payload_json,'$.name')='drawing.ready'
-                           AND json_extract(e.payload_json,'$.value.source_id')=? LIMIT 1""",
-                        (job.session_id, artifact_id),
-                    ).fetchone()
-                if awaiting_review or (queued and queued["state"] in {"queued", "running"}):
-                    message = ("Prüfen Sie die Originalzeichnung, sobald sie bereit ist."
-                               if locale == "de" else "Review the original drawing when it is ready.")
+                    decision = step_drawing_decision(conn, job.session_id, artifact_id, revision)
+                if decision == "pending":
+                    message = ("Prüfen Sie die Originalzeichnung, bevor Sie eine Änderung vornehmen."
+                               if locale == "de" else "Review the original drawing before making a change.")
                     return Publication(events=(
                         {"type": "CUSTOM", "name": "chat.reply", "value": {"text": message}},
                     ))
-                build_original = True
-            if build_original:
-                from backend.app.agents.cad.reconstruct import reconstruct
-
-                prior = await notes("cad", message)
-                return await finish_specialist(
-                    "cad", job, revision,
-                    lambda: reconstruct(jobs, store, job, artifact, provider, context=prior),
-                )
+                if decision == "new":
+                    jobs.progress(job, {"type": "CUSTOM", "name": "cad.stage", "value": {"stage": "assigned"}})
+                    return await reconstruct_original(
+                        jobs, store, job, artifact, provider, await notes("cad", message), revision,
+                    )
             if artifact["kind"] in {"png", "jpeg", "webp"}:
                 from backend.app.tools.sketch import analyze_photo
 

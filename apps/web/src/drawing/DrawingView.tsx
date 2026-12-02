@@ -6,6 +6,7 @@ import { markerHits, pointInView } from "./hitTest";
 
 export type Drawing = {
   auto_open?: boolean;
+  requested_in_chat?: boolean;
   source_id: string; revision_id: string; drawing_id: string; mapping_id: string; mesh_id: string;
 };
 export type Dimension = {

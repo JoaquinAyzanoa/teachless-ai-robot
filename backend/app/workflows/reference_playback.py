@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
 import json
+from dataclasses import replace
+
 from pydantic import model_validator
 
 from backend.app.domain.geometry import Contract, Identifier
@@ -116,6 +118,32 @@ def selection_from(proposals, choice):
     if grasp is None:
         raise ValueError("Select opposing grasp faces compatible with this support and gripper aperture")
     return proposal, grasp
+
+
+async def prepare_step_simulation(jobs, store, job):
+    source_id = job.payload["artifact_id"]
+    with jobs.db.connect() as conn:
+        if jobs.latest_upload(conn, job.session_id) != source_id:
+            return Publication()
+        preview = conn.execute(
+            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='mesh.ready'
+               AND json_extract(payload_json,'$.value.source_id')=? ORDER BY seq DESC LIMIT 1""",
+            (job.session_id, source_id),
+        ).fetchone()
+        prepared = conn.execute(
+            """SELECT 1 FROM events WHERE session_id=?
+               AND json_extract(payload_json,'$.name') IN ('trajectory.ready', 'simulation.binding')
+               AND json_extract(payload_json,'$.value.source_id')=? LIMIT 1""",
+            (job.session_id, source_id),
+        ).fetchone()
+    if prepared:
+        return Publication()
+    if not preview:
+        raise ValueError("The STEP preview could not be opened")
+    return await original_playback(jobs, store, replace(job, payload={
+        "artifact_id": preview[0], "source_id": source_id,
+    }))
 
 
 async def original_playback(jobs, store, job):

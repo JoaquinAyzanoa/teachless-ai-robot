@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 test("play the prepared reference, pause, and orbit without advancing time", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
+  const draft = page.getByRole("textbox", { name: "Describe the part change…" });
+  await draft.fill("Inspect the original STEP.");
+  await expect(page.getByText("3D preview · Send a message to start CAD")).toBeVisible({ timeout: 15_000 });
+  await draft.press("Enter");
+  await expect(page.getByText("Inspect the original STEP.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Play original simulation" }).click({ timeout: 20_000 });
   await page.getByRole("button", { name: "Play", exact: true }).click({ timeout: 10_000 });
   const control = page.getByLabel("Playback time");
@@ -29,14 +34,15 @@ test("inspect both proposed faces, correct the pair in 3D and submit the selecte
   };
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const source = await (await route.fetch()).json();
-    await route.fulfill({ json: { ...source, last_seq: 3, events: [
+    await route.fulfill({ json: { ...source, last_seq: 4, events: [
       { seq: 1, event: { type: "CUSTOM", name: "artifact.uploaded", value: {
         artifact_id: "custom", revision_id: "upload", kind: "step", filename: "piece.step",
       } } },
       { seq: 2, event: { type: "CUSTOM", name: "mesh.ready", value: {
         artifact_id: "mesh", source_id: "custom",
       } } },
-      { seq: 3, event: { type: "CUSTOM", name: "simulation.binding", value: {
+      { seq: 3, event: { type: "CUSTOM", name: "chat.message", value: { text: "Inspect this part", artifact_id: "custom" } } },
+      { seq: 4, event: { type: "CUSTOM", name: "simulation.binding", value: {
         artifact_id: "mesh", source_id: "custom", revision_id: "mesh-revision",
         proposals: [
           { support: "base0", support_faces: ["face-4"], pairs: [

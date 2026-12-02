@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("opens the original drawing automatically and keeps its dimensions independently selectable", async ({ page }) => {
   const drawing = {
-    revision_id: "r1", source_id: "part", drawing_id: "drawing", mapping_id: "drawing-map", mesh_id: "mesh", auto_open: true,
+    revision_id: "r1", source_id: "part", drawing_id: "drawing", mapping_id: "drawing-map", mesh_id: "mesh", auto_open: true, requested_in_chat: true,
   };
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const response = await route.fetch();
@@ -44,9 +44,10 @@ test("the conversation groups CAD activity and opens review comments on demand",
     const meta = { jobId: "cad-job", attempt: 1 };
     const events = [
       { type: "CUSTOM", name: "artifact.uploaded", value: { artifact_id: "part", revision_id: "source", kind: "step", filename: "housing.step" } },
-      { type: "CUSTOM", name: "job.queued", value: { operation: "build_step_original" }, metadata: meta },
+      { type: "CUSTOM", name: "job.queued", value: { operation: "chat" }, metadata: meta },
       { type: "RUN_STARTED", metadata: meta },
-      { type: "CUSTOM", name: "job.progress", value: { message: "Measuring original geometry" }, metadata: meta },
+      { type: "CUSTOM", name: "cad.stage", value: { stage: "measuring" }, metadata: meta },
+      { type: "CUSTOM", name: "cad.stage", value: { stage: "planning" }, metadata: meta },
       { type: "CUSTOM", name: "tool.status", value: { name: "submit_result", status: "completed" }, metadata: meta },
       { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "internal-revision", kind: "original_drawing", source_id: "part" } },
       { type: "RUN_FINISHED", metadata: meta },
@@ -62,9 +63,9 @@ test("the conversation groups CAD activity and opens review comments on demand",
   const chat = page.getByRole("region", { name: "Conversation" });
   const activity = chat.locator("[data-job-id=cad-job]");
   await expect(activity).toHaveCount(1);
-  await expect(chat.getByText("Geometry check")).toBeHidden();
-  await activity.getByText("Verify CAD model").click();
-  await expect(chat.getByText("Geometry check")).toBeVisible();
+  await expect(chat.getByText("Measure source geometry")).toBeHidden();
+  await activity.getByText("CAD agent").click();
+  await expect(chat.getByText("Measure source geometry")).toBeVisible();
   await expect(chat.getByText("Check result")).toBeVisible();
   await expect(chat.getByText("submit_result")).toHaveCount(0);
   await expect(chat.getByText("internal-revision")).toHaveCount(0);

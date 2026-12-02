@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
 import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { custom } from "../state/sessionReducer";
+import { custom, previouslyApprovedDrawings, unattendedDrawings } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
 import { ScenarioGrid, type Batch } from "../simulation/ScenarioGrid";
 import type { EvidenceTarget } from "../evidence/PointGraph";
@@ -17,7 +17,7 @@ const GraspReview = lazy(() => import("../viewer/GraspReview").then(({ GraspRevi
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
 function latestJobEvent(events: SessionEvent[], operation: string, artifactId: string | undefined) {
-  const queued = events.find(({ event }) => {
+  const queued = [...events].reverse().find(({ event }) => {
     const job = custom(event, "job.queued");
     return job?.operation === operation && job.artifact_id === artifactId;
   });
@@ -35,10 +35,23 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const originalMeshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
   const preview = latestJobEvent(events, "preview_step", attachment?.artifact_id);
-  const automaticJob = latestJobEvent(events, "build_step_original", attachment?.artifact_id);
+  const drawingJob = latestJobEvent(events, "chat", attachment?.artifact_id);
   const uploadIndex = attachment ? events.findIndex(({ event }) =>
     custom(event, "artifact.uploaded")?.artifact_id === attachment.artifact_id) : -1;
   const attachmentEvents = events.slice(uploadIndex + 1);
+  const approvedDrawings = previouslyApprovedDrawings(attachmentEvents);
+  const unattended = unattendedDrawings(attachmentEvents);
+  const step = attachment?.kind === "step";
+  const requestSent = attachmentEvents.some(({ event }) => {
+    const message = custom(event, "chat.message");
+    return message && (message.artifact_id === attachment?.artifact_id || message.artifact_id === undefined);
+  });
+  const resultIsForAttachment = (value: { source_id?: string } | null) =>
+    Boolean(value?.source_id && value.source_id === attachment?.artifact_id);
+  const showAdvanced = !step || requestSent || attachmentEvents.some(({ event }) => {
+    const value = custom(event, "drawing.ready");
+    return resultIsForAttachment(value) && approvedDrawings.has(value.revision_id);
+  });
   const [mesh, setMesh] = useState<{ id: string; data: MeshData } | null>(null);
   const [error, setError] = useState(false);
   const [comparisonOpen, setComparisonOpen] = useState(false);
@@ -53,10 +66,10 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
 
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
-  const reconstruction = events.map(({ event }) => custom(event, "cad.reconstructed"))
-    .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Reconstruction | undefined;
-  const original = [...events].reverse().map(({ event }) => custom(event, "trajectory.ready"))
-    .find((value) => value?.source_id && value.source_id === attachment?.artifact_id);
+  const reconstruction = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "cad.reconstructed"))
+    .find((value) => resultIsForAttachment(value) && !unattended.has(value.revision_id)) : undefined) as Reconstruction | undefined;
+  const original = showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "trajectory.ready"))
+    .find(resultIsForAttachment) : undefined;
   const refreshFailure = refreshError || (refreshJob && [...events].reverse().find(({ event }) =>
     (event.metadata as { jobId?: string } | undefined)?.jobId === refreshJob && event.type === "RUN_ERROR")
     ? copy.actionError : undefined);
@@ -81,14 +94,15 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     }
   }
 
-  const binding = [...events].reverse().map(({ event }) => custom(event, "simulation.binding"))
-    .find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as GraspBinding | undefined;
+  const binding = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "simulation.binding"))
+    .find(resultIsForAttachment) : undefined) as GraspBinding | undefined;
   const confirmed = [...events].reverse().map(({ event }) => custom(event, "simulation.binding.confirmed"))
     .find((value) => value?.mesh_id === binding?.artifact_id) as ConfirmedGrasp | undefined;
   const draftGrasp = Boolean(binding && (!original || editingGrasp === original.artifact_id));
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
   const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
-    .reverse().find((value) => value?.source_id && value.source_id === drawingSource) as Drawing | undefined;
+    .reverse().find((value) => value?.source_id && value.source_id === drawingSource &&
+      !unattended.has(value.revision_id)) as Drawing | undefined;
   const variant = attachmentEvents.map(({ event }) => custom(event, "variant.ready"))
     .reverse().find((value) => value && (value.revision_id === revision ||
       value.parent_revision === revision)) as
@@ -146,7 +160,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       <div className="artifact-header">
         <strong>{attachment.filename}</strong>
         <span>{variant && (variantOpen || drawingOpen) ? copy.variant : copy.original}</span>
-        {automaticJob && ["CUSTOM", "RUN_STARTED"].includes(automaticJob.type) &&
+        {step && model && !showAdvanced && <span>{copy.stepPreviewOnly}</span>}
+        {step && !originalDrawing && drawingJob && ["CUSTOM", "RUN_STARTED"].includes(drawingJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
         {original && <button onClick={() => void toggleOriginal()}>
           {playingOriginal ? copy.showSource : copy.playOriginal}

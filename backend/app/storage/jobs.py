@@ -8,6 +8,8 @@ from backend.app.storage.db import Database
 from backend.app.workflows.reviews import PendingReview, ReviewDecision, apply_human_decision
 
 
+INDEPENDENT_JOBS = {"preview_step", "redraw_sheet", "prepare_step_simulation"}
+
 class Conflict(ValueError):
     pass
 
@@ -67,7 +69,7 @@ class Jobs:
             if prior["request_hash"] != request_hash:
                 raise Conflict("Command ID already exists with different input")
             return prior["id"]
-        if operation not in {"preview_step", "redraw_sheet"} and session["active_revision"] != revision:
+        if operation not in INDEPENDENT_JOBS and session["active_revision"] != revision:
             raise Conflict("Source revision is stale")
         job_id = uuid4().hex
         conn.execute(
@@ -82,7 +84,9 @@ class Jobs:
             from backend.app.storage.agent_memory import remember_event
 
             seq = self.event(conn, session_id, {
-                "type": "CUSTOM", "name": "chat.message", "value": {"text": payload["message"]},
+                "type": "CUSTOM", "name": "chat.message", "value": {
+                    "text": payload["message"], "artifact_id": payload.get("artifact_id"),
+                },
             }, job_id)
             remember_event(conn, session, seq, role="director", kind="request",
                            subject_id=payload.get("dimension_id", "chat"), summary=payload["message"])
@@ -259,7 +263,9 @@ class Jobs:
             session = self.session_row(conn, session_id)
             if row["state"] == "queued":
                 return "queued"
-            if row["state"] != "failed" or row["source_revision"] != session["active_revision"]:
+            if row["state"] != "failed" or (
+                row["operation"] not in INDEPENDENT_JOBS and row["source_revision"] != session["active_revision"]
+            ):
                 raise Conflict("Only failed work on the active revision can be retried")
             conn.execute("UPDATE jobs SET state='queued',cancel_requested=0,detail=NULL WHERE id=?",
                          (job_id,))

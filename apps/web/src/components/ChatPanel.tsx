@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import { dimensionLabel, displayExplanation } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { custom } from "../state/sessionReducer";
+import { custom, unattendedDrawings } from "../state/sessionReducer";
 import type { Dimension, Drawing } from "../drawing/DrawingView";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { CandidateView, PendingRules, type Candidate, type Pending } from "../rules/Candidate";
@@ -43,6 +43,10 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     : reference?.dimension === selected?.dimension.dimension_id ? reference?.value : undefined;
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [receivedUpload, setReceivedUpload] = useState<string>();
+  const pendingUpload = uploading || Boolean(receivedUpload && !events.some(({ event }) =>
+    custom(event, "artifact.uploaded")?.artifact_id === receivedUpload));
   const pendingCommand = useRef<{ key: string; id: string } | null>(null);
   const reviews = new Map<string, Review>();
   for (const { event } of events) {
@@ -54,6 +58,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     }
   }
   const activities = chatActivity(events, copy);
+  const unattended = unattendedDrawings(events);
   const candidateEvent = [...events].reverse().find(({ event }) =>
     custom(event, "candidate.ready")?.geometry_revision === revision
     || custom(event, "candidate.pending")?.revision_id === revision);
@@ -80,7 +85,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   }
 
   async function send() {
-    if (!draft.trim() || sending || (selected && !selectedReference)) return;
+    if (!draft.trim() || sending || pendingUpload || (selected && !selectedReference)) return;
     setSending(true);
     setError(null);
     followLatest.current = true;
@@ -105,15 +110,19 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   }
 
   async function upload(file?: File) {
-    if (!file) return;
+    if (!file || uploading) return;
     setError(null);
+    setUploading(true);
     followLatest.current = true;
     const form = new FormData();
     form.append("file", file);
     try {
-      await request(`/sessions/${session}/uploads`, { method: "POST", body: form });
+      const saved = await request<Attachment>(`/sessions/${session}/uploads`, { method: "POST", body: form });
+      setReceivedUpload(saved.artifact_id);
     } catch {
       setError(copy.uploadError);
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -164,11 +173,13 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
         if (user || response) return <Message key={seq} text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />;
         const activity = activities.get(seq);
+        if (activity?.operation === "build_step_original") return null;
         if (activity) return <ChatActivity key={seq} activity={activity} copy={copy}
           invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />;
         const requested = custom(event, "review.requested");
         const review = requested && reviews.get(requested.review_id);
-        if (review && !review.decision && review.source_id && review.source_id !== attachment?.artifact_id) return null;
+        if (review && (unattended.has(review.revision_id) ||
+            (!review.decision && review.source_id && review.source_id !== attachment?.artifact_id))) return null;
         return review ? <ReviewCard key={seq} review={review} copy={copy}
           decide={async (review, decision, comment) => {
             await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
@@ -213,7 +224,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21.4 11.6l-9.2 9.2a5.5 5.5 0 0 1-7.8-7.8l9.9-9.9a3.7 3.7 0 0 1 5.2 5.2l-9.9 9.9a1.8 1.8 0 0 1-2.6-2.6l9.2-9.2" />
           </svg>
-          <input type="file" aria-label={copy.attach} accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => {
+          <input type="file" aria-label={copy.attach} disabled={uploading} accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";
             void upload(file);
@@ -227,7 +238,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           <span>{attachment.filename}</span>
         </span>}
         <button className="primary send-button" type="submit" aria-label={copy.send} title={copy.send}
-          disabled={!draft.trim() || sending || (!!selected && !selectedReference)}>
+          disabled={!draft.trim() || sending || pendingUpload || (!!selected && !selectedReference)}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 19V5m-6 6 6-6 6 6" />

@@ -5,7 +5,7 @@ import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 
-type Step = { seq: number; label: string; status?: string; detail?: string[]; memories?: string[] };
+type Step = { seq: number; label: string; cadStage?: boolean; status?: string; detail?: string[]; memories?: string[] };
 type Activity = { id?: string; seq: number; operation?: string; run?: BaseEvent; steps: Step[] };
 
 const operations: Partial<Record<string, keyof Copy>> = {
@@ -17,8 +17,14 @@ const operations: Partial<Record<string, keyof Copy>> = {
   discover_rules: "analyzeRules",
   validate_batch: "programCheck",
   simulate_reference: "simulation",
+  prepare_step_simulation: "simulation",
   refresh_reference: "simulation",
   prepare_release: "finalReview",
+};
+
+const cadStages: Partial<Record<string, keyof Copy>> = {
+  assigned: "cadAssigned", measuring: "geometryCheck", planning: "cadPlanning",
+  building: "cadBuilding", verifying: "cadComparing", drawing: "cadDrawing",
 };
 
 export function chatActivity(events: SessionEvent[], copy: Copy) {
@@ -55,6 +61,9 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
 }
 
 function activityStep(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
+  const stage = custom(event, "cad.stage");
+  const stageLabel = typeof stage?.stage === "string" ? cadStages[stage.stage] : undefined;
+  if (stageLabel) return { seq, label: copy[stageLabel], cadStage: true };
   const tool = custom(event, "tool.status");
   if (tool) return { seq,
     label: tool.name === "submit_result" ? copy.resultCheck : copy.operation,
@@ -95,7 +104,8 @@ export function ChatActivity({ activity, copy, invoke, onEvidence }: {
   const failed = run?.type === "RUN_ERROR";
   const { code, message } = (run ?? {}) as { code?: string; message?: string };
   const labelKey = operation ? operations[operation] : undefined;
-  const label = labelKey ? copy[labelKey] : copy.activity;
+  const stage = [...steps].reverse().find((step) => step.cadStage);
+  const label = stage ? copy.cadAgent : labelKey ? copy[labelKey] : copy.activity;
   const status = running ? copy.working : failed ? code === "cancelled" ? copy.cancelled : copy.failure
     : run?.type === "RUN_FINISHED" ? copy.complete : undefined;
   if (!running && !failed && !steps.length) return null;
@@ -104,7 +114,7 @@ export function ChatActivity({ activity, copy, invoke, onEvidence }: {
   return <div className="job chat-activity" data-job-id={id} data-state={running ? "running" : failed ? code : "completed"}>
     <div className="activity-body">
       {steps.length || error ? <details>
-        <summary><span>{label}</span>{status && <span className="job-status">{status}</span>}</summary>
+        <summary><span>{label}{running && stage && ` · ${stage.label}`}</span>{status && <span className="job-status">{status}</span>}</summary>
         {steps.length > 0 && <ol>{steps.map((step) => <li key={step.seq}>
           <div className="activity-step"><span>{step.label}</span>{step.status && <small>{step.status}</small>}</div>
           {step.detail?.map((message, index) => <p key={index}>{message}</p>)}

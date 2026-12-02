@@ -108,7 +108,7 @@ def test_sketch_comparison_verifies_an_individual_hole_coordinate():
     assert (diff["expected_mm"], diff["actual_mm"]) == (26, 25)
 
 
-def test_step_upload_builds_a_verified_drawing_without_chat(tmp_path, monkeypatch):
+def test_step_upload_previews_and_chat_starts_a_verified_drawing(tmp_path, monkeypatch):
     import asyncio
 
     from fastapi.testclient import TestClient
@@ -117,7 +117,7 @@ def test_step_upload_builds_a_verified_drawing_without_chat(tmp_path, monkeypatc
     from backend.app.api.main import app
     from backend.app.storage.artifacts import ArtifactStore
     from backend.app.worker import run_job
-    from backend.app.workflows.publish import Publication, publish
+    from backend.app.workflows.publish import publish
 
     try:
         if subprocess.run(["podman", "image", "exists", "teachless-cad:local"],
@@ -136,11 +136,21 @@ def test_step_upload_builds_a_verified_drawing_without_chat(tmp_path, monkeypatc
     preview = jobs.claim()
     assert preview.operation == "preview_step"
     assert publish(jobs, preview, asyncio.run(run_job(jobs, store, preview))) == "completed"
-    playback = jobs.claim()
-    assert playback.operation == "simulate_reference"
-    assert publish(jobs, playback, Publication()) == "completed"
+    assert jobs.claim() is None
+    original = client.get(url).json()
+    assert [item["event"].get("name") for item in original["events"] if item["event"]["type"] == "CUSTOM"] == [
+        "artifact.uploaded", "job.queued", "mesh.ready",
+    ]
+    source_id = uploaded.json()["artifact_id"]
+    request = {
+        "kind": "chat", "command_id": "start-cad", "revision_id": "previous",
+        "payload": {"message": "Draw the original part", "artifact_id": source_id},
+    }
+    sent = client.post(f"{url}/commands", json=request)
+    assert sent.status_code == 202
+    assert client.post(f"{url}/commands", json=request).json() == sent.json()
     job = jobs.claim()
-    assert job.operation == "build_step_original" and job.source_revision == "previous"
+    assert job.id == sent.json()["job_id"] and job.operation == "chat" and job.source_revision == "previous"
 
     class CADProvider:
         count = 0
@@ -166,10 +176,18 @@ def test_step_upload_builds_a_verified_drawing_without_chat(tmp_path, monkeypatc
     assert publish(jobs, job, result) == "completed"
     assert result.events[0]["value"]["passed"]
     drawing = result.events[-1]["value"]
-    assert drawing["auto_open"] and drawing["source_id"] == uploaded.json()["artifact_id"]
+    assert drawing["auto_open"] and drawing["requested_in_chat"] and drawing["source_id"] == source_id
+    playback = jobs.claim()
+    assert playback.operation == "prepare_step_simulation"
+    assert playback.payload == {"artifact_id": source_id} and jobs.claim() is None
     assert client.get(f"{url}/artifacts/{drawing['drawing_id']}").status_code == 200
     snapshot = client.get(url).json()
     assert snapshot["active_revision"] == "previous"
+    activities = [item["event"] for item in snapshot["events"] if item["event"].get("name") in {"chat.message", "cad.stage"}]
+    assert activities[0]["value"] == {"text": "Draw the original part", "artifact_id": source_id}
+    assert [event["value"]["stage"] for event in activities[1:]] == [
+        "assigned", "measuring", "planning", "building", "verifying", "planning", "building", "verifying", "drawing",
+    ]
     review, = [item["event"]["value"] for item in snapshot["events"]
                if item["event"].get("name") == "review.requested"]
     assert review["kind"] == "original_drawing" and review["revision_id"] == drawing["revision_id"]

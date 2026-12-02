@@ -87,6 +87,10 @@ async def build_model(store, job, name, plan: BuildProposal):
 async def reconstruct(jobs, store, job, source, provider, *, context=()):
     revision = f"model-{uuid4().hex}"
     audit = job_audit(jobs, job)
+    def stage(value):
+        audit({"type": "CUSTOM", "name": "cad.stage", "value": {"stage": value}})
+
+    stage("measuring")
     reference = None
     sketch = None
     if source["kind"] == "step":
@@ -97,7 +101,6 @@ async def reconstruct(jobs, store, job, source, provider, *, context=()):
         sketch_payload = read_json_output(store.path(source["path"]))
         sketch = Sketch.model_validate(sketch_payload["sketch"])
         geometry = sketch.model_dump_json()
-    audit({"type": "CUSTOM", "name": "job.progress", "value": {"message": "Measuring original geometry"}})
     last_measured = None
 
     async def attempt(index, previous):
@@ -121,10 +124,13 @@ async def reconstruct(jobs, store, job, source, provider, *, context=()):
             instructions += "\nPrevious measured diagnosis:\n" + str(previous["diagnostic"])
             if previous.get("plan"):
                 instructions += "\nPrevious proposal:\n" + previous["plan"].model_dump_json()
+        stage("planning")
         response = await solve(provider, instructions, (), BuildProposal, audit)
         plan = BuildProposal.model_validate(response.output)
         try:
+            stage("building")
             model, inputs = await build_model(store, job, f"build-{index}", plan)
+            stage("verifying")
             report, outputs = await measure(store, job, f"inspect-{index}", model, revision, reference)
         except ValueError as error:
             return {"status": "retry", "diagnostic": str(error), "plan": plan}
@@ -149,6 +155,7 @@ async def reconstruct(jobs, store, job, source, provider, *, context=()):
     if result["status"] == "passed":
         from backend.app.tools.drawing import original_review
 
+        stage("drawing")
         return await original_review(store, job, publication)
     return publication
 

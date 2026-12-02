@@ -95,9 +95,13 @@ def command(session_id: str, value: Command):
                 chat = Chat.model_validate(value.payload)
                 if not chat.message.strip():
                     raise ValueError("Enter a message")
-                if chat.artifact_id:
-                    jobs.artifact(session_id, chat.artifact_id)
-                payload = chat.model_dump()
+                source = jobs.artifact(session_id, chat.artifact_id) if chat.artifact_id else None
+                with jobs.db.transaction() as conn:
+                    job_id = jobs.enqueue(conn, session_id, value.command_id, "chat", chat.model_dump(), value.revision_id)
+                    if source is not None and source["kind"] == "step":
+                        jobs.enqueue(conn, session_id, f"step-playback:{source['id']}", "prepare_step_simulation",
+                                     {"artifact_id": source["id"]}, None)
+                return {"job_id": job_id}
             case "release":
                 decision = ReleaseDecision.model_validate(value.payload)
                 if value.revision_id != decision.candidate_revision:

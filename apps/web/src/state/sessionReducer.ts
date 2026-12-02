@@ -24,3 +24,20 @@ export function latestAttachment(events: SessionEvent[]): Attachment | null {
   }
   return null;
 }
+
+
+export function previouslyApprovedDrawings(events: SessionEvent[]) {
+  return new Set(events.flatMap(({ event }) => {
+    const review = custom(event, "review.decided");
+    return review?.decision === "accept" ? [review.revision_id as string] : [];
+  }));
+}
+
+export function unattendedDrawings(events: SessionEvent[]) {
+  const approved = previouslyApprovedDrawings(events);
+  return new Set(events.flatMap(({ event }) => {
+    const drawing = custom(event, "drawing.ready");
+    return drawing?.auto_open && !drawing.requested_in_chat && !approved.has(drawing.revision_id)
+      ? [drawing.revision_id as string] : [];
+  }));
+}
