@@ -113,13 +113,14 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
   const open = disclosure ?? active;
   const expandable = history.length > 0 || !!activity.error;
   const title = traceTitle(activity, copy);
-  const stateText = traceStatus(state, copy);
+  const capacityBlocked = state === "completed" && activity.capacityBlocked;
+  const stateText = capacityBlocked ? copy.needsAdjustment : traceStatus(state, copy);
   const verified = state === "completed" && !open
     ? [...steps].reverse().find((step) => step.kind === "check" && step.outcome === "completed" && step.detail?.length)
     : undefined;
   const passCount = progress?.passed === undefined ? undefined : `${progress.passed}/8 ${copy.passed.toLocaleLowerCase(locale)}`;
 
-  const issues = state === "completed" && progress?.passed !== undefined && progress.passed < progress.finished;
+  const issues = capacityBlocked || (state === "completed" && progress?.passed !== undefined && progress.passed < progress.finished);
 
   return <article className="chat-activity" data-job-id={id} data-state={state} data-issues={issues || undefined}>
     <div className="trace-head">

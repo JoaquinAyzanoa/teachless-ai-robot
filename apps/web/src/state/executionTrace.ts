@@ -17,6 +17,7 @@ export type Activity = {
   id?: string; seq: number; operation?: string; state: State; actor: Actor;
   started?: number; ended?: number; runStartSeq?: number; error?: string; steps: Step[];
   progress?: { finished: number; passed?: number }; action?: string; drawingRevision?: string;
+  capacityBlocked?: boolean;
 };
 
 const operationLabels: Partial<Record<string, keyof Copy>> = {
@@ -42,6 +43,7 @@ export function traceStatus(state: State, copy: Copy) {
 }
 
 export function traceTitle(activity: Activity, copy: Copy) {
+  if (activity.capacityBlocked) return copy.checkCapacity;
   const operation = activity.operation ?? "";
   if (operation === "chat" && activity.actor === "cad") {
     return activity.action === "read_sketch" ? copy.readSketch : copy.originalDrawing;
@@ -55,7 +57,8 @@ function actorFor(operation?: string): Actor {
     case "build_original":
     case "build_step_original":
     case "edit_parameter": return "cad";
-    case "discover_rules": return "rules";
+    case "discover_rules":
+    case "compile_candidate": return "rules";
     case "simulate_reference":
     case "prepare_step_simulation":
     case "validate_batch":
@@ -75,6 +78,7 @@ const stages: Partial<Record<string, [keyof Copy, Actor, string?]>> = {
   build_variant: ["buildVariant", "cad", "CadQuery"], verify_variant: ["verifyVariant", "cad", "OCP"],
   draw_variant: ["drawVariant", "cad", "OCP · SVG"], test_holdout: ["testHoldout", "rules"],
   plan_grasps: ["planGrasps", "simulator"], run_original: ["runOriginal", "simulator", "MuJoCo"],
+  check_capacity: ["checkCapacity", "rules"],
   run_validation: ["runValidation", "simulator", "MuJoCo"], replay_export: ["replayExport", "simulator", "MuJoCo"],
   calculate_points: ["calculatePoints", "system"], verify_evidence: ["verifyEvidence", "system", "SQLite"],
 };
@@ -186,6 +190,7 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       if (step.actor && (state.operation === "chat" || step.kind === "handoff")) state.actor = step.actor;
     }
     if (custom(event, "workflow.stage")?.stage === "read_sketch") state.action = "read_sketch";
+    if (custom(event, "candidate.pending")?.evidence_revision_id) state.capacityBlocked = true;
 
     if (event.type === "RUN_STARTED") {
       if (state.state === "failed") state.steps.push({ seq, kind: "stage", label: copy.retry });
@@ -195,6 +200,7 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       state.ended = undefined;
       state.error = undefined;
       state.progress = undefined;
+      state.capacityBlocked = undefined;
     } else if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
       const { code, message } = event as BaseEvent & { code?: string; message?: string };
       state.state = event.type === "RUN_FINISHED" ? "completed"

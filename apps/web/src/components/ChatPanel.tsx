@@ -214,7 +214,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         copy={copy} locale={locale} session={session} />}
       {candidate && <CandidateView copy={copy} candidate={candidate}
         select={(point) => onEvidence({ kind: "point", candidate: candidate.revision_id, point: point.point_id })} />}
-      {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending} />}
+      {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending}
+        inspect={(candidate, point) => onEvidence({ kind: "point", candidate, point })} />}
       {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
     </div>

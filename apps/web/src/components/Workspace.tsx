@@ -120,8 +120,9 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
     setDrawingOpen(true);
     setComparisonOpen(false);
   }, [automaticDrawingId]);
-  const program = [...attachmentEvents].reverse().map(({ event }) => custom(event, "candidate.ready"))
-    .find((value) => value?.geometry_revision && value.geometry_revision === revision);
+  const candidateEvent = [...attachmentEvents].reverse().find(({ event }) =>
+    custom(event, "candidate.ready")?.geometry_revision === revision || custom(event, "candidate.pending")?.revision_id === revision);
+  const program = candidateEvent && custom(candidateEvent.event, "candidate.ready");
   const currentRun = [...validation.runs].reverse().find(({ batch }) => batch.program_revision === program?.revision_id);
   const run = selectedBatch ? validation.byId.get(selectedBatch) : currentRun;
   const isCurrentRun = run !== undefined && run === currentRun;

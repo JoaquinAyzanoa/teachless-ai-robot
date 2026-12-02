@@ -10,8 +10,8 @@ from backend.app.domain.program import CorrectRule, ProgramV1
 from backend.app.domain.rules import Rule
 from backend.app.tools.cell import catalog, load_scene, profile, reference_program, robot_policy, scenarios
 from backend.app.tools.geometry import approved_variant_mesh
+from backend.app.tools.robotics.capability import assess_capability
 from backend.app.tools.robotics.frames import fit_support, transform_points
-from backend.app.tools.robotics.grasp_binding import propose_grasps
 from backend.app.tools.robotics.reach import home_configuration, reachable_pose
 from backend.app.tools.rule_evaluator import evaluate, inputs_for
 from backend.app.workflows.publish import Publication
@@ -192,34 +192,46 @@ async def compile_candidate(jobs, store, job):
         rule_set_id, job.source_revision, entries, current,
         measurements(store, original) if original else current,
     )
+    checks = {}
     if program is not None:
         mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
         if mesh is None:
             raise ValueError("Approved CAD mesh is unavailable")
-        grasp_x = next(point.xyz_mm[0] for point in program.points if point.point_id == "grasp")
-        jobs.stage(job, "plan_grasps")
-        supports = await asyncio.to_thread(propose_grasps, mesh, grasp_x_mm=grasp_x)
+        jobs.stage(job, "check_capacity")
+        supports, assessment = await asyncio.to_thread(assess_capability, program, mesh)
         program = program.model_copy(update={"grasp_supports": supports, "gripper_control": "bilateral-contact"})
+        for check in assessment:
+            checks.setdefault(check.point_id, []).append(check.model_dump(mode="json", exclude_none=True))
+        for point_id, results in checks.items():
+            failures = [check for check in results if not check["passed"]]
+            if failures:
+                pending.append({"point_id": point_id, "reason": "capability", "checks": failures})
+
+    def evidence_for(points, program_id=None):
+        return tuple((f"calculation:{job.session_id}:{program.revision}:{p.point_id}", {
+            "kind": "calculation", "session_id": job.session_id, "candidate_revision": program.revision,
+            "geometry_revision": job.source_revision, "program_id": program_id, "rule_set_id": rule_set_id,
+            "geometry_report_id": geometry["id"], "point": p.model_dump(mode="json"),
+            "explanation": explanation[p.point_id], "drawing_dimensions": drawing,
+            "policy_id": robot_policy().policy_id, "cell_version": program.cell_version,
+            "capability_checks": checks.get(p.point_id, []),
+        }) for p in points)
+
     if pending:
-        return Publication(events=(
+        blocked = {item["point_id"] for item in pending}
+        return Publication(evidence=evidence_for(p for p in program.points if p.point_id in blocked) if program else (), events=(
             {"type": "CUSTOM", "name": "candidate.pending", "value": {
                 "rule_set_id": rule_set_id, "revision_id": job.source_revision, "points": pending,
+                **({"evidence_revision_id": program.revision} if program else {}),
                 "resolved_points": [p.model_dump(mode="json") for p in (program.points if program else ())
-                                    if p.point_id not in {x["point_id"] for x in pending}],
+                                    if p.point_id not in blocked],
             }},
         ))
 
     output = store.attempt_dir(job.id, job.attempt) / "program.json"
     output.write_text(program.model_dump_json(indent=2))
     file = store.seal(output, program.revision, "program_candidate")
-    evidence = tuple((f"calculation:{job.session_id}:{program.revision}:{p.point_id}", {
-        "kind": "calculation", "session_id": job.session_id, "candidate_revision": program.revision,
-        "geometry_revision": job.source_revision, "program_id": file.id, "rule_set_id": rule_set_id,
-        "geometry_report_id": geometry["id"], "point": p.model_dump(mode="json"),
-        "explanation": explanation[p.point_id],
-        "drawing_dimensions": drawing, "policy_id": robot_policy().policy_id,
-    }) for p in program.points)
-    return Publication((file,), evidence=evidence, events=(
+    return Publication((file,), evidence=evidence_for(program.points, file.id), events=(
         {"type": "CUSTOM", "name": "candidate.ready", "value": {
             "artifact_id": file.id, "revision_id": program.revision,
             "geometry_revision": job.source_revision,

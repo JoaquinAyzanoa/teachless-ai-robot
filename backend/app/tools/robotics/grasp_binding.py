@@ -63,8 +63,11 @@ def shared_contact(first, second, preferred, fixed_x):
 
 
 def propose_grasps(mesh, *, grasp_x_mm=None):
+    return geometric_grasps(mesh, grasp_x_mm=grasp_x_mm, aperture_mm=robot_policy().gripper_aperture_mm)
+
+
+def geometric_grasps(mesh, *, grasp_x_mm=None, aperture_mm=None):
     size, patches = exterior_patches(mesh)
-    minimum, maximum = robot_policy().gripper_aperture_mm
     tolerance = profile().cad_mm
     proposals = []
     for (vertical, bottom), resting in patches.items():
@@ -76,7 +79,7 @@ def propose_grasps(mesh, *, grasp_x_mm=None):
         # point when there is one, including when both jaws close along that axis.
         for axis in (axis for axis in (1, 2, 0) if axis != vertical):
             width = float(size[axis])
-            if not minimum <= width <= maximum:
+            if aperture_mm is not None and not aperture_mm[0] <= width <= aperture_mm[1]:
                 continue
             aim = size / 2
             aim[vertical] = min(size[vertical] - 1, max(2, size[vertical] * .75))

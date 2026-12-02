@@ -32,6 +32,19 @@ def calculation(key, data):
             (policy_key, "Policy", {"label": policy, "reason": "Fixed reference cell configuration"}),
         ])
         edges.extend([(point_key, "IN_FRAME", frame_key), (key, "GOVERNED_BY", policy_key)])
+        if checks := data.get("capability_checks"):
+            geometry_key = f"part:{session_id}:{data['geometry_revision']}"
+            nodes.append((geometry_key, "PartRevision", {
+                "label": data["geometry_revision"], "revision": data["geometry_revision"],
+                "artifact_id": data["geometry_report_id"],
+            }))
+            for check in checks:
+                check_key = f"{key}:{check['constraint']}:{check['scenario_id']}"
+                nodes.append((check_key, "CapabilityCheck", {
+                    **check, "label": check["constraint"], "revision": revision, "cell_version": data["cell_version"],
+                }))
+                edges.extend([(point_key, "CHECKED_BY", check_key), (check_key, "GOVERNED_BY", policy_key),
+                              (check_key, "CHECKS_GEOMETRY", geometry_key)])
     if correction := data.get("correction"):
         correction_key = f"decision:{session_id}:{revision}:transfer"
         batch_key = f"batch:{session_id}:{correction['batch_id']}"

@@ -1,15 +1,16 @@
 import cytoscape from "cytoscape";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { artifactUrl, drawingUrl, request } from "../api/session";
-import { contextLabel, displayExplanation, fieldLabel, frameLabel, pointLabel } from "../i18n/labels";
+import { contextLabel, displayExplanation, fieldLabel, frameLabel, pointLabel, scenarioLabel } from "../i18n/labels";
 import { formula, type Expr } from "../rules/formula";
+import { capabilityDetail, capabilityLabel, type CapabilityCheck } from "../rules/capability";
 import type { Copy } from "../i18n/text";
 
 type EvidenceNode = {
   id: string; label: string; type: string; frame?: string;
   artifact_id?: string; dimension_id?: string; view?: string; xyz_mm?: number[]; previous_mm?: number;
   value_mm?: number; expected_mm?: number; formula?: string; reason?: string; context?: string;
-};
+} & Partial<CapabilityCheck>;
 type Evidence = {
   status: "pending" | "ready"; root_id: string; nodes: EvidenceNode[];
   edges: { id: string; source: string; target: string; label: string }[];
@@ -23,6 +24,10 @@ const nodeKinds: Record<string, keyof Copy> = {
 };
 
 function nodeLabel(node: EvidenceNode, copy: Copy) {
+  if (node.type === "CapabilityCheck") {
+    const check = node as CapabilityCheck;
+    return `${capabilityLabel(check, copy)} · ${scenarioLabel(check.scenario_id, copy)}`;
+  }
   if (node.type === "Point") return pointLabel(node.label, copy);
   if (node.type === "Frame") return frameLabel(node.label, copy);
   const kind = nodeKinds[node.type] ?? "evidenceNode";
@@ -91,7 +96,10 @@ export function PointGraph({ target, session, copy }: {
     const instance = cytoscape({
       container: panel.current,
       elements: [
-        ...data.nodes.map((node) => ({ data: { id: node.id, label: labels.get(node.id), type: node.type } })),
+        ...data.nodes.map((node) => ({ data: {
+          id: node.id, type: node.type, status: node.passed === false ? "blocked" : "passed",
+          label: node.scenario_id ? scenarioLabel(node.scenario_id, copy).replace(`${copy.tray} `, "") : labels.get(node.id),
+        } })),
         ...data.edges.map((edge) => ({ data: edge })),
       ],
       style: [
@@ -99,6 +107,8 @@ export function PointGraph({ target, session, copy }: {
           "background-color": "#1a6ff0", label: "data(label)", "text-wrap": "ellipsis",
           "text-max-width": "130px", "font-size": 11, "text-margin-y": 8, "text-valign": "bottom",
         }},
+        { selector: "node[type = 'CapabilityCheck']", style: { "text-max-width": "76px", "background-color": "#147955" } },
+        { selector: "node[type = 'CapabilityCheck'][status = 'blocked']", style: { "background-color": "#b62d3a" } },
         { selector: "node[type = 'Point']", style: { "background-color": "#0d2a52", width: 42, height: 42 } },
         { selector: "edge", style: { width: 1.5, "line-color": "#93b1cc", "target-arrow-shape": "triangle",
           "target-arrow-color": "#93b1cc", "curve-style": "bezier" } },
@@ -110,12 +120,13 @@ export function PointGraph({ target, session, copy }: {
     instance.getElementById(data.root_id).select();
     instance.on("tap", "node", ({ target }) => setSelected(data.nodes.find((node) => node.id === target.id()) ?? null));
     return () => { instance.destroy(); };
-  }, [data, labels]);
+  }, [data, labels, copy]);
 
   if (error) return <p role="alert">{copy.actionError}</p>;
   if (data?.status !== "ready") return <p role="status">{copy.evidencePending}</p>;
   const selectedFrame = selected?.frame && frameLabel(selected.frame, copy);
   const selectedView = selected?.view && viewLabel(selected.view, copy);
+  const capability = selected?.type === "CapabilityCheck" ? selected as CapabilityCheck : null;
   const sourceUrl = selected?.artifact_id
     ? selected.dimension_id
       ? drawingUrl(session, selected.artifact_id) + `#inspect-${encodeURIComponent(selected.dimension_id)}`
@@ -129,6 +140,7 @@ export function PointGraph({ target, session, copy }: {
     </select></label>
     {selected && <div className="card">
       <strong>{labels.get(selected.id)}</strong>
+      {capability && <p>{capability.passed ? copy.passed : copy.checkBlocked} · {capabilityDetail(capability, copy)}</p>}
       {(selectedFrame || selectedView) && <p>{[selectedFrame, selectedView].filter(Boolean).join(" · ")}</p>}
       {selected.xyz_mm && <p>{selected.xyz_mm.join(", ")} mm</p>}
       {selected.previous_mm != null && <span>{selected.previous_mm} → </span>}

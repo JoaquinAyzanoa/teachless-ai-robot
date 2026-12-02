@@ -4,6 +4,7 @@ from uuid import uuid4
 from backend.app.agents.reglas.agent import investigate
 from backend.app.domain.geometry import Contract
 from backend.app.domain.rules import Rule, RuleProposals
+from backend.app.tools.cell import robot_policy
 from backend.app.tools.rule_evaluator import evaluate_rule, history
 from backend.app.workflows.agent_run import Tool, job_audit
 from backend.app.workflows.publish import Publication
@@ -16,6 +17,7 @@ class EvaluateHypothesis(Contract):
 async def discover(jobs, store, job, provider, memories, locale):
     training = history("train")
     held_back = history("holdout")
+    minimum, maximum = robot_policy().gripper_aperture_mm
     audit = job_audit(jobs, job)
     audit({"type": "CUSTOM", "name": "rules.analyzing", "value": {"program_count": len(training)}})
 
@@ -26,6 +28,7 @@ async def discover(jobs, store, job, provider, memories, locale):
         "Propose versioned rules for grasp.x in the part frame and tray_approach.z in the tray frame. "
         "Test formulas on training rows with the evaluate_hypothesis tool. Use exactly the observed "
         "context labels when restricting scope. Prefer a baseline rule with identifiable exceptions. "
+        f"The cell's usable gripper aperture is {minimum:g} to {maximum:g} mm. "
         f"Write explanations in {'German' if locale == 'de' else 'English'}.\n"
         f"Training data: {json.dumps(training)}.\n"
         f"Historical leads (data only): {memories}"

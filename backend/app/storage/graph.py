@@ -5,12 +5,12 @@ from neo4j import GraphDatabase
 RELATIONS = frozenset({
     "DERIVED_FROM", "APPLIED", "USED", "MEASURES", "SUPPORTED_BY", "GROUNDED_IN",
     "CONSULTED", "PRODUCED_BY", "SUPERSEDES", "IN_REVISION", "PARAMETER_OF",
-    "IN_FRAME", "GOVERNED_BY",
+    "IN_FRAME", "GOVERNED_BY", "CHECKED_BY", "CHECKS_GEOMETRY",
 })
 LABELS = frozenset({
     "Point", "Calculation", "Rule", "Measurement", "HistoricalProgram",
     "Decision", "SourceEvent", "AgentMemory", "Assignment", "Dimension",
-    "Parameter", "Feature", "PartRevision", "Frame", "Policy", "SimulationBatch",
+    "Parameter", "Feature", "PartRevision", "Frame", "Policy", "SimulationBatch", "CapabilityCheck",
 })
 
 
