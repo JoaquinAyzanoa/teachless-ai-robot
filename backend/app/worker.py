@@ -14,6 +14,10 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "answer_fields":
+        from backend.app.tools.sketch import complete_fields
+
+        return complete_fields(jobs, store, job)
     if job.operation == "preview_step":
         from backend.app.tools.geometry import preview_step
 
@@ -24,6 +28,13 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         with jobs.db.connect() as conn:
             session = jobs.session_row(conn, job.session_id)
         context = json.loads(session["context_json"])
+        artifact_id = job.payload.get("artifact_id")
+        if artifact_id:
+            from backend.app.tools.sketch import analyze_photo
+
+            artifact = jobs.artifact(job.session_id, artifact_id)
+            if artifact["kind"] in {"png", "jpeg", "webp"}:
+                return await analyze_photo(jobs, store, job, provider, artifact, context.get("locale"))
         message = job.payload["message"]
         memories = await memory(job, "director", message, context) if memory else []
         if memories:

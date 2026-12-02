@@ -13,6 +13,8 @@ export const text = {
     actionError: "Could not complete the action", status: "Job status",
     modelView: "3D part", resetView: "Reset view", viewerError: "The 3D viewer is unavailable",
     preparingMesh: "Preparing the 3D preview…", original: "Original", face: "Face",
+    sketch: "Drawing photo", missingMeasures: "Missing measurements", measuresSaved: "Measurements saved",
+    unit: "Unit", through: "Through hole",
     stepError: "The STEP preview could not be opened. Check the job details in the conversation.",
   },
   de: {
@@ -27,6 +29,8 @@ export const text = {
     actionError: "Die Aktion konnte nicht ausgeführt werden", status: "Auftragsstatus",
     modelView: "3D-Bauteil", resetView: "Ansicht zurücksetzen", viewerError: "Die 3D-Ansicht ist nicht verfügbar",
     preparingMesh: "3D-Vorschau wird vorbereitet…", original: "Original", face: "Fläche",
+    sketch: "Foto der Zeichnung", missingMeasures: "Fehlende Maße", measuresSaved: "Maße gespeichert",
+    unit: "Einheit", through: "Durchgangsbohrung",
     stepError: "Die STEP-Vorschau konnte nicht geöffnet werden. Prüfen Sie die Auftragsdetails im Chat.",
   },
 } satisfies Record<Locale, Record<string, string>>;

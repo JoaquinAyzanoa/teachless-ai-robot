@@ -13,6 +13,7 @@ export function App() {
   const [session, setSession] = useState<string | null>(() => sessionStorage.getItem("teachless-session"));
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState(false);
+  const [sketchFocus, setSketchFocus] = useState<string | null>(null);
   const [state, dispatch] = useReducer(sessionReducer, initialState);
   const copy = text[locale];
 
@@ -80,8 +81,8 @@ export function App() {
     </header>
     {error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
-      <ChatPanel copy={copy} session={session} events={state.events} revision={revision} attachment={attachment} />
-      <Workspace copy={copy} session={session} attachment={attachment} events={state.events} />
+      <ChatPanel copy={copy} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus} />
+      <Workspace copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} />
     </main> : <main className="entry panel">
       <h2>{copy.intro}</h2>
       <p role="status">{robots.length ? copy.ready : copy.connect}</p>

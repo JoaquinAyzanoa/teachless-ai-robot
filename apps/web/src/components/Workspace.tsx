@@ -2,12 +2,13 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { artifactUrl, type Attachment, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
+import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
 import type { MeshData } from "../viewer/mesh";
 
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
-export function Workspace({ copy, session, attachment, events }: {
-  copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[];
+export function Workspace({ copy, session, attachment, events, sketchFocus }: {
+  copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null;
 }) {
   const meshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
@@ -39,6 +40,8 @@ export function Workspace({ copy, session, attachment, events }: {
     return () => controller.abort();
   }, [meshId, session]);
 
+  const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
+    .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
     <h2>{copy.workspace}</h2>
@@ -51,6 +54,7 @@ export function Workspace({ copy, session, attachment, events }: {
       {model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
           <PartViewer data={model} copy={copy} onFace={setFace} />
         </Suspense>
+        : sketch ? <SketchOverlay sketch={sketch} session={session} fieldId={sketchFocus} copy={copy} />
         : <div className="canvas">
           {attachment.kind !== "step"
             ? <img src={artifactUrl(session, attachment.artifact_id)} alt={attachment.filename} />

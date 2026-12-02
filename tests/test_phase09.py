@@ -1,0 +1,79 @@
+import asyncio
+import io
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend.app.api.catalog import service_jobs
+from backend.app.api.main import app
+from backend.app.domain.sketch import Numeric, Sketch, Unknown
+from backend.app.storage.artifacts import ArtifactStore
+from backend.app.tools.sketch import orient
+from backend.app.worker import run_job
+from backend.app.workflows.publish import publish
+
+
+def test_exif_orientation_applies_to_uploaded_working_image(tmp_path):
+    source, target = tmp_path / "source.jpg", tmp_path / "oriented.png"
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (20, 10), (200, 200, 200)).save(source, exif=exif)
+    assert orient(source, target) == (10, 20)
+    with Image.open(target) as work:
+        assert work.size == (10, 20)
+
+
+def test_sketch_groups_unknown_fields_then_uses_exact_user_measures(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    client = TestClient(app)
+    session_id = client.post("/api/v1/sessions",
+                             json={"robot_id": "arm-a", "program_id": "load-a"}).json()["session_id"]
+    photo = io.BytesIO()
+    Image.new("RGB", (90, 50)).save(photo, "PNG")
+    upload = client.post(f"/api/v1/sessions/{session_id}/uploads",
+                         files={"file": ("drawing.png", photo.getvalue())}).json()
+    jobs = service_jobs()
+    store = ArtifactStore(tmp_path)
+
+    class Vision:
+        async def complete(self, prompt, messages, tools):
+            assert messages[0]["content"][0]["source"]["media_type"] == "image/png"
+            assert tools[-1]["name"] == "submit_result"
+            return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "sketch", "input": {
+                "views": ["top"],
+                "observations": [
+                    {"kind": "unknown", "field_id": "thickness", "feature_id": "body",
+                     "label": "Wall thickness", "region": dict(xmin=.1, ymin=.1, xmax=.2, ymax=.2)},
+                    {"kind": "unknown", "field_id": "left-depth", "feature_id": "left",
+                     "label": "Left hole depth", "allow_through": True,
+                     "region": dict(xmin=.5, ymin=.5, xmax=.6, ymax=.6)},
+                    {"kind": "numeric", "field_id": "right-depth", "feature_id": "right",
+                     "label": "Right hole depth", "value": 8, "unit": "mm",
+                     "region": dict(xmin=.7, ymin=.5, xmax=.8, ymax=.6)},
+                ],
+            }}]
+
+    jobs.submit(session_id, "draw", "chat", {"message": "Read drawing", "artifact_id": upload["artifact_id"]}, None)
+    job = jobs.claim()
+    publish(jobs, job, asyncio.run(run_job(jobs, store, job, Vision())))
+    card = jobs.events(session_id)[-2]["payload"]["value"]
+    assert {item["field_id"] for item in card["missing"]} == {"thickness", "left-depth"}
+    answers = {
+        "artifact_id": card["artifact_id"], "review_id": card["review_id"],
+        "answers": {"thickness": {"kind": "numeric", "value": 2, "unit": "cm"},
+                    "left-depth": {"kind": "through"}},
+    }
+    jobs.submit(session_id, "resolve", "answer_fields", answers, None)
+    job = jobs.claim()
+    output = asyncio.run(run_job(jobs, store, job))
+    publish(jobs, job, output)
+    resolved = json.loads(store.path(output.artifacts[0].path).read_bytes())
+    sketch = Sketch.model_validate(resolved["sketch"])
+    assert not any(isinstance(item, Unknown) for item in sketch.observations)
+    assert [item.value_mm for item in sketch.observations if isinstance(item, Numeric)] == [20, 8]
+    assert sketch.observations[1].kind == "through"
+    jobs.submit(session_id, "old-card", "answer_fields", answers, None)
+    with pytest.raises(ValueError, match="out of date"):
+        asyncio.run(run_job(jobs, store, jobs.claim()))

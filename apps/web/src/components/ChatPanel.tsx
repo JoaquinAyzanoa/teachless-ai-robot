@@ -3,6 +3,8 @@ import type { BaseEvent } from "@ag-ui/core";
 import { command, request, type Attachment, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
+import { MissingMeasures } from "../sketch/MissingMeasures";
+import type { Sketch } from "../sketch/SketchOverlay";
 import { ReviewCard, type Review } from "./ReviewCard";
 
 function jobInfo(events: SessionEvent[]) {
@@ -17,8 +19,9 @@ function jobInfo(events: SessionEvent[]) {
   return jobs;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment }: {
+export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
+  onSketchFocus: (field: string) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +37,9 @@ export function ChatPanel({ copy, session, events, revision, attachment }: {
     }
   }
   const jobs = jobInfo(events);
+  const sketches = events.map(({ event }) => custom(event, "sketch.ready"))
+    .filter((value): value is Sketch => value !== null && value.missing.length > 0);
+  const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
 
   async function invoke(kind: string, payload: object) {
     setError(null);
@@ -87,6 +93,9 @@ export function ChatPanel({ copy, session, events, revision, attachment }: {
         if (tool || progress) return <p className="progress" key={seq}>{tool ? `${copy.operation} · ${tool.name}` : progress.message}</p>;
         return null;
       })}
+      {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
+        copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
+        focus={onSketchFocus} />)}
       {[...reviews.values()].map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}
         decide={async (review, decision, comment) => {
           await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
