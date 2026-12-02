@@ -13,6 +13,8 @@ def transform_points(program, scenario, model, *, cell_frames=None):
     rotation = Rotation.from_euler("x", 180, degrees=True)
     if scenario.orientation == "base90":
         rotation = Rotation.from_euler("z", 90, degrees=True) * rotation
+    elif scenario.orientation == "right" and scenario.tray_position == "A":
+        rotation = Rotation.from_euler("z", 180, degrees=True) * rotation
     part_rotation = part.rotation
     grasp = next(point for point in program.points if point.point_id == "grasp")
     local_tool = part_rotation.inv() * rotation
@@ -26,6 +28,8 @@ def transform_points(program, scenario, model, *, cell_frames=None):
         elif point.frame_id == "part":
             position = np.asarray(part.apply(point.xyz_mm))
             orientation = rotation if point.orientation_mode == "support_down" else part_rotation * orientation
+            if point.orientation_mode == "support_down":
+                position[2] += 24 if scenario.orientation in ("left", "right") else 16
         elif point.frame_id == "tray":
             grasp_xy = part.apply(grasp.xyz_mm)
             position = np.asarray([*grasp_xy[:2], tray.xyz_mm[2] + position[2]])

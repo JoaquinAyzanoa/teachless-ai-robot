@@ -8,11 +8,14 @@ import { artifactUrl } from "../api/session";
 import type { Copy } from "../i18n/text";
 
 type Geometry = {
+  id?: number; body_id?: number;
   type: "mesh" | "box" | "cylinder"; size: [number, number, number];
   rgba: [number, number, number, number]; vertices?: number[]; indices?: number[];
 };
 type Frame = { t: number; step: string; positions: number[]; quaternions: number[] };
-type Playback = { geometry: Geometry[]; frames: Frame[]; status: string; diagnostic?: { reason: string } };
+type Playback = { geometry: Geometry[]; frames: Frame[]; status: string; diagnostic?: {
+  reason: string; geom_ids?: number[]; body_ids?: number[];
+} };
 
 function makeMesh(item: Geometry) {
   let geometry;
@@ -74,7 +77,15 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0 }: {
     const light = new DirectionalLight(0xffffff, 3);
     light.position.set(0, -2, 4);
     scene.add(light, new AmbientLight(0xffffff, 1.35));
-    const meshes = data.geometry.map(makeMesh);
+    const meshes = data.geometry.map((item) => {
+      const mesh = makeMesh(item);
+      if ((item.id != null && data.diagnostic?.geom_ids?.includes(item.id))
+        || (item.body_id && data.diagnostic?.body_ids?.includes(item.body_id))) {
+        mesh.material.emissive.set("#f05b62");
+        mesh.material.emissiveIntensity = .55;
+      }
+      return mesh;
+    });
     scene.add(...meshes);
     const paint = () => renderer.render(scene, camera);
     controls.addEventListener("change", paint);

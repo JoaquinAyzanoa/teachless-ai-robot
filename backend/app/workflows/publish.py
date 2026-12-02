@@ -55,6 +55,10 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                         summary = f'{value["label"]}: {value["before_mm"]} → {value["after_mm"]} mm.'
                     remember_event(conn, session, seq, role="cad", kind="measurement",
                                    subject_id=value["source_id"], summary=summary, revision=revision)
+                if event.get("name") == "candidate.ready":
+                    value = event["value"]
+                    jobs.enqueue(conn, job.session_id, f"simulate:{value['artifact_id']}", "validate_batch",
+                                 {"artifact_id": value["artifact_id"]}, job.source_revision)
                 if event.get("name") == "mesh.ready":
                     value = event["value"]
                     jobs.enqueue(conn, job.session_id, f"original:{value['artifact_id']}", "simulate_reference",

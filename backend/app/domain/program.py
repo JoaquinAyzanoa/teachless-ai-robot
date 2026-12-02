@@ -50,6 +50,7 @@ class ProgramV1(Contract):
     transform_direction: Literal["child-to-parent"] = "child-to-parent"
     scenario_input: Literal["part-pose-in-tray"] = "part-pose-in-tray"
     part_size_mm: Vector
+    transfer_height_mm: PositiveFloat | None = None
     points: tuple[ProgramPoint, ...]
     actions: tuple[Action, ...]
 

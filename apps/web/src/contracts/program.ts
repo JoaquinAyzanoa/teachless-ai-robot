@@ -46,6 +46,7 @@ export type Revision = string;
 export type RuleSetId = string;
 export type ScenarioInput = "part-pose-in-tray";
 export type SchemaVersion = "program.v1";
+export type TransferHeightMm = number | null;
 export type TransformDirection = "child-to-parent";
 
 export interface ProgramV1 {
@@ -63,6 +64,7 @@ export interface ProgramV1 {
   rule_set_id: RuleSetId;
   scenario_input?: ScenarioInput;
   schema_version?: SchemaVersion;
+  transfer_height_mm?: TransferHeightMm;
   transform_direction?: TransformDirection;
 }
 export interface JointMove {

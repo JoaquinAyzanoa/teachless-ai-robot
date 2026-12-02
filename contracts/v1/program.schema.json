@@ -296,6 +296,19 @@
       "title": "Schema Version",
       "type": "string"
     },
+    "transfer_height_mm": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Transfer Height Mm"
+    },
     "transform_direction": {
       "const": "child-to-parent",
       "default": "child-to-parent",

@@ -34,7 +34,7 @@ def serialize_playback(model, trajectory: Trajectory):
         if int(model.geom_group[index]) == 3 and not name.startswith("piece"):
             continue
         category = int(model.geom_type[index])
-        item = {"id": index, "name": name or f"geom-{index}",
+        item = {"id": index, "name": name or f"geom-{index}", "body_id": int(model.geom_bodyid[index]),
                 "rgba": model.geom_rgba[index].tolist(), "size": model.geom_size[index].tolist()}
         if category == mujoco.mjtGeom.mjGEOM_MESH:
             mesh = int(model.geom_dataid[index])
@@ -61,5 +61,10 @@ def serialize_playback(model, trajectory: Trajectory):
         frames.append({"t": step["t"], "step": step["step"],
                        "positions": data.geom_xpos[geometry].reshape(-1).tolist(),
                        "quaternions": orientations.reshape(-1).tolist()})
+    diagnostic = trajectory.diagnostic
+    if diagnostic and diagnostic.get("geom_ids"):
+        diagnostic = {**diagnostic, "body_ids": [
+            int(model.geom_bodyid[index]) for index in diagnostic["geom_ids"]
+        ]}
     return {"scenario_id": trajectory.scenario_id, "status": trajectory.status,
-            "diagnostic": trajectory.diagnostic, "geometry": visuals, "frames": frames}
+            "diagnostic": diagnostic, "geometry": visuals, "frames": frames}

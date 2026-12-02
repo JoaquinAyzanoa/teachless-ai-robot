@@ -79,3 +79,12 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .playback { display: grid; gap: 12px; }
 .playback .viewer { min-height: 480px; }
 .playback input[type=range] { flex: 1; }
+.simulation-grid { display: grid; align-content: start; gap: 12px; }
+.scenario-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.scenario-card { display: grid; position: relative; gap: 8px; text-align: left; min-height: 82px; padding: 12px; border-radius: 14px; }
+.scenario-card > span:last-child { color: var(--secondary); font-size: .85rem; }
+.scenario-icon { position: absolute; top: 6px; right: 12px; font-size: 1.3rem; }
+.scenario-icon.passed { color: #0f8a5f; }
+.scenario-icon.failed { color: #c62828; }
+.scenario-icon.inconclusive { color: #a16207; }
+@media (max-width: 1050px) { .scenario-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -14,6 +14,14 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "validate_batch":
+        from backend.app.workflows.validate_batch import validate_batch
+
+        return await validate_batch(jobs, store, job)
+    if job.operation == "correct_simulation":
+        from backend.app.workflows.validate_batch import apply_correction
+
+        return apply_correction(jobs, store, job)
     if job.operation == "simulate_reference":
         from backend.app.workflows.reference_playback import original_playback
 

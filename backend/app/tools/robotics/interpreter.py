@@ -7,7 +7,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 from backend.app.tools.cell import frames, profile
+from backend.app.tools.robotics.clearance import Clearance
 from backend.app.tools.robotics.frames import transform_points
+from backend.app.tools.robotics.joint_path import interpolate, path_between
 from backend.app.tools.robotics.reach import (
     TCP, arm_indices, home_configuration, reachable_pose, solve_pose,
 )
@@ -48,6 +50,21 @@ def interpret(program, model, scenario, *, check=None, abort=None):
         site = data.site(TCP)
         return site.xpos.copy() * 1000, Rotation.from_matrix(site.xmat.reshape(3, 3).copy())
 
+    def set_aperture(width):
+        direction = data.site(TCP).xmat.reshape(3, 3)[:, 1].copy()
+        lo, hi = 0.0, .8
+        for _ in range(18):
+            angle = (lo + hi) / 2
+            for indices in finger_joints:
+                qpos[indices] = [angle, angle, -angle, -angle]
+            update()
+            delta = data.geom("robot/gripper/right_pad1").xpos - data.geom("robot/gripper/left_pad1").xpos
+            gap = abs(delta @ direction) * 1000 - 8
+            if gap > width:
+                lo = angle
+            else:
+                hi = angle
+
     def record(step, dt):
         nonlocal time, piece_xyz, piece_rot
         if abort and abort():
@@ -65,6 +82,101 @@ def interpret(program, model, scenario, *, check=None, abort=None):
             if diagnostic:
                 result.diagnostic = diagnostic
                 raise ValueError(diagnostic.get("reason", "Trajectory validation failed"))
+
+    def linear_to(position, orientation, step, speed=80):
+        start, original = tcp()
+        distance = np.linalg.norm(position - start)
+        angle = (original.inv() * orientation).magnitude()
+        count = max(1, ceil(distance / 3), ceil(angle / radians(2)))
+        rotations = Slerp([0, 1], Rotation.concatenate([original, orientation]))
+        for k in range(1, count + 1):
+            fraction = k / count
+            solved = solve_pose(model, start + (position - start) * fraction,
+                                rotations(fraction), qpos, precise=True)
+            if np.max(abs(solved[arm] - qpos[arm])) > radians(12):
+                raise ValueError("Linear motion has a discontinuous IK branch")
+            qpos[arm] = solved[arm]
+            record(step, max(.02, distance / speed / count))
+
+    def planned_joint(motion, position, orientation):
+        plan_data = mujoco.MjData(model)
+        scan = Clearance(model, resolution.clearance_mm + .25)
+        limits = {int(model.jnt_qposadr[i]): model.jnt_range[i]
+                  for i in range(model.njnt) if model.jnt_limited[i]}
+
+        def valid(positions):
+            if abort and abort():
+                return False
+            if any(not (limits[i][0] <= value <= limits[i][1])
+                   for i, value in zip(arm, positions) if i in limits):
+                return False
+            plan_data.qpos[:] = qpos
+            plan_data.qpos[arm] = positions
+            plan_data.mocap_pos[0] = piece_xyz / 1000
+            pq = piece_rot.as_quat()
+            plan_data.mocap_quat[0] = [pq[3], *pq[:3]]
+            mujoco.mj_forward(model, plan_data)
+            if attach_offset is not None:
+                tcp_plan = plan_data.site(TCP)
+                rotate = Rotation.from_matrix(tcp_plan.xmat.reshape(3, 3))
+                plan_data.mocap_pos[0] = tcp_plan.xpos + rotate.apply(attach_offset) / 1000
+                pq = (rotate * attach_rotation).as_quat()
+                plan_data.mocap_quat[0] = [pq[3], *pq[:3]]
+                mujoco.mj_forward(model, plan_data)
+            return scan(plan_data, {"step": motion.id, "mode": outcome, "t": time}) is None
+
+        start = qpos[arm].copy()
+        goals = []
+        if motion.target == "safe":
+            goals = [home_configuration(model)[arm]]
+        else:
+            seeds = [start, [0, -1.7, -1.6, -1.7, -1.55, 0],
+                     [0, -1.7, -1.6, -1.7, 1.55, 0],
+                     [2.5, -1.2, 1.8, -1.7, -1.55, 0],
+                     [-1.57, -1.57, 1.57, -1.57, -1.57, 0]]
+            for seed in seeds:
+                test = qpos.copy()
+                test[arm] = seed
+                try:
+                    final = solve_pose(model, position, orientation, test, precise=True)[arm]
+                except ValueError:
+                    continue
+                if all(np.linalg.norm(previous - final) > .05 for previous in goals):
+                    goals.append(final)
+            goals.sort(key=lambda item: np.linalg.norm(item - start))
+        for goal in goals:
+            if motion.id == "transfer" and scenario.orientation == "right":
+                seat_seed = qpos.copy()
+                seat_seed[arm] = goal
+                try:
+                    seated_q = solve_pose(model, *targets["seat"], seat_seed, precise=True)
+                except ValueError:
+                    continue
+                plan_data.mocap_pos[0] = np.asarray(seat.xyz_mm) / 1000
+                quat = seat.xyzw
+                plan_data.mocap_quat[0] = [quat[3], *quat[:3]]
+                can_release = True
+                for fraction in np.linspace(1, .01, 12):
+                    plan_data.qpos[:] = seated_q
+                    for indices in finger_joints:
+                        plan_data.qpos[indices] = seated_q[indices] * fraction
+                    mujoco.mj_forward(model, plan_data)
+                    if scan(plan_data, {"step": "release", "mode": "seated", "t": time}):
+                        can_release = False
+                        break
+                if not can_release:
+                    continue
+            path = path_between(start, goal, valid)
+            if path:
+                for waypoint in path:
+                    previous = qpos[arm].copy()
+                    count = interpolate(previous, waypoint, radians(.8))
+                    duration = max(.08, np.max(abs(waypoint - previous)) / motion.speed_rad_s)
+                    for step in count:
+                        qpos[arm] = step
+                        record(motion.id, duration / len(count))
+                return
+        raise ValueError(f"No clearance-checked path for {motion.id}")
 
     move = None
     try:
@@ -84,7 +196,9 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                     seat_rotation = seat.rotation * attach_rotation.inv()
                     seat_position = np.asarray(seat.xyz_mm) - seat_rotation.apply(attach_offset)
                     targets["seat"] = seat_position, seat_rotation
-                    targets["seat_approach"] = seat_position + np.array([0, 0, 45]), seat_rotation
+                    retract = (-seat_rotation.apply([0, 0, 1]) * 105
+                               if program.transfer_height_mm else np.array([0, 0, 45]))
+                    targets["seat_approach"] = seat_position + retract, seat_rotation
                     outcome = "attached"
                     aperture = width
                 elif attach_offset is not None:
@@ -97,13 +211,18 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                     aperture = 85.0
                 else:
                     aperture = 85.0
-                angle = (85 - aperture) / 85 * .72
-                for indices in finger_joints:
-                    qpos[indices] = [angle, angle, -angle, -angle]
+                set_aperture(aperture)
                 record(move.id, .2)
                 continue
             position, orientation = targets[move.target]
-            if move.kind == "move_joint":
+            if move.id == "transfer" and attach_offset is not None and program.transfer_height_mm:
+                start, source_rotation = tcp()
+                level = max(program.transfer_height_mm, start[2], position[2] + 30)
+                raised = np.array([start[0], start[1], level])
+                linear_to(raised, source_rotation, move.id)
+            if move.kind == "move_joint" and program.transfer_height_mm and move.id in {"transfer", "return"}:
+                planned_joint(move, position, orientation)
+            elif move.kind == "move_joint":
                 start = qpos.copy()
                 end = (home_configuration(model) if move.target == "safe"
                        else reachable_pose(model, position, orientation, qpos))
@@ -114,19 +233,7 @@ def interpret(program, model, scenario, *, check=None, abort=None):
                     qpos[arm] = start[arm] + delta * (k / count)
                     record(move.id, duration / count)
             else:
-                start, original = tcp()
-                distance = np.linalg.norm(position - start)
-                angle = (original.inv() * orientation).magnitude()
-                count = max(1, ceil(distance / 3), ceil(angle / radians(2)))
-                rotations = Slerp([0, 1], Rotation.concatenate([original, orientation]))
-                for k in range(1, count + 1):
-                    fraction = k / count
-                    solved = solve_pose(model, start + (position - start) * fraction,
-                                        rotations(fraction), qpos, precise=True)
-                    if np.max(abs(solved[arm] - qpos[arm])) > radians(12):
-                        raise ValueError("Linear motion has a discontinuous IK branch")
-                    qpos[arm] = solved[arm]
-                    record(move.id, max(.02, distance / move.speed_mm_s / count))
+                linear_to(position, orientation, move.id, move.speed_mm_s)
     except ValueError as error:
         result.status = "failed"
         if result.diagnostic is None:

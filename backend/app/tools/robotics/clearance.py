@@ -1,0 +1,107 @@
+"""Signed distances between collision geometries of the synthetic cell."""
+
+from itertools import combinations
+
+import mujoco
+import numpy as np
+
+
+def signed_distance_mm(model, data, a, b, max_mm=30):
+    segment = np.zeros(6)
+    value = mujoco.mj_geomDistance(model, data, a, b, max_mm / 1000, segment)
+    return float(value * 1000), (segment * 1000).tolist()
+
+
+def collision_pairs(model):
+    items = []
+    for index in range(model.ngeom):
+        if not int(model.geom_contype[index]):
+            continue
+        name = model.geom(index).name
+        body = model.body(int(model.geom_bodyid[index])).name
+        category = "part" if body == "piece" else "environment" if body == "world" else (
+            "gripper" if body.startswith("robot/gripper/") else "arm"
+        )
+        items.append((index, name or body, body, category))
+    arm_order = {
+        f"robot/{name}": index
+        for index, name in enumerate(("base", "shoulder_link", "upper_arm_link",
+                                      "forearm_link", "wrist_1_link", "wrist_2_link", "wrist_3_link"))
+    }
+    pairs = []
+    for first, second in combinations(items, 2):
+        a, b = first[-1], second[-1]
+        if a == b and a in ("gripper", "part", "environment"):
+            continue
+        if a == b == "arm" and abs(arm_order[first[2]] - arm_order[second[2]]) <= 1:
+            continue
+        if {a, b} == {"arm", "gripper"}:
+            arm = first if a == "arm" else second
+            if arm_order[arm[2]] >= 5:
+                continue
+        pairs.append((first, second))
+    return pairs
+
+
+def contact_pair(first, second, step):
+    names = {first[1], second[1]}
+    categories = {first[-1], second[-1]}
+    if categories == {"part", "environment"}:
+        if "tray" in names and step["mode"] == "tray":
+            return True
+        if "tray" in names and step["step"] in ("close", "lift"):
+            return True
+        if any(name.startswith("fixture_") for name in names) and (
+            step["mode"] == "seated" or step["step"] == "lower-seat"
+        ):
+            return True
+    if categories == {"part", "gripper"} and any("_pad" in n for n in names):
+        return step["mode"] == "attached" or step["step"] in ("lower", "release", "withdraw")
+    return False
+
+
+class Clearance:
+    def __init__(self, model, required_mm):
+        self.model = model
+        self.required_mm = required_mm
+        self.pairs = collision_pairs(model)
+        self.first = np.asarray([a[0] for a, _ in self.pairs], dtype=int)
+        self.second = np.asarray([b[0] for _, b in self.pairs], dtype=int)
+        self.radii = model.geom_rbound[self.first] + model.geom_rbound[self.second]
+        self.minimum = 30.0
+        self.closest = None
+        self.piece = [i for i in range(model.ngeom) if model.geom(i).name.startswith("piece_")]
+        self.pads = [
+            [model.geom(f"robot/gripper/{side}_pad{number}").id for number in (1, 2)]
+            for side in ("left", "right")
+        ] if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "robot/gripper/left_pad1") >= 0 else []
+
+    def __call__(self, data, step):
+        bound = np.linalg.norm(data.geom_xpos[self.first] - data.geom_xpos[self.second], axis=1)
+        close = np.flatnonzero(bound - self.radii <= .03)
+        for index in close:
+            first, second = self.pairs[index]
+            i, j = first[0], second[0]
+            is_contact = contact_pair(first, second, step)
+            required_mm = -1.0 if is_contact else self.required_mm
+            distance, segment = signed_distance_mm(self.model, data, i, j)
+            if not is_contact and distance < self.minimum:
+                self.minimum = distance
+                self.closest = (first[1], second[1])
+            if distance < required_mm - 1e-5:
+                return {
+                    "reason": "collision" if distance < 0 else "insufficient clearance",
+                    "step": step["step"], "time": step["t"], "distance_mm": distance,
+                    "required_mm": required_mm, "geometries": [first[1], second[1]],
+                    "geom_ids": [i, j], "segment_mm": segment,
+                }
+        return None
+
+    def grasp_contact(self, data, step):
+        for side in self.pads:
+            gap = min((signed_distance_mm(self.model, data, pad, part)[0]
+                       for pad in side for part in self.piece), default=30)
+            if gap > 1:
+                return {"reason": "grasp contact missing", "step": step["step"],
+                        "time": step["t"], "distance_mm": gap}
+        return None

@@ -12,13 +12,14 @@ from backend.app.domain.sketch import SketchAnswers
 from backend.app.storage.jobs import Conflict, encode
 from backend.app.workflows.edit_selection import EditRequest
 from backend.app.workflows.reference_playback import BindingChoice
+from backend.app.workflows.validate_batch import SimulationCorrection
 
 router = APIRouter(prefix="/api/v1/sessions")
 
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "correct_simulation"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -81,6 +82,10 @@ def command(session_id: str, value: Command):
                 if chat.artifact_id:
                     jobs.artifact(session_id, chat.artifact_id)
                 payload = chat.model_dump()
+            case "correct_simulation":
+                correction = SimulationCorrection.model_validate(value.payload)
+                jobs.artifact(session_id, correction.artifact_id)
+                payload = correction.model_dump(mode="json")
             case "simulate_reference":
                 choice = BindingChoice.model_validate(value.payload)
                 jobs.artifact(session_id, choice.artifact_id)

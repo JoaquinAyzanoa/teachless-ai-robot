@@ -3,7 +3,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from backend.app.infra.settings import ROOT
-from backend.app.tools.cell import scenarios
+from backend.app.tools.cell import frames, scenarios
 from backend.app.tools.robotics.interpreter import interpret
 from backend.app.tools.robotics.reach import arm_indices, home_configuration
 from backend.app.tools.robotics.scene import model_for
@@ -33,7 +33,7 @@ def test_reference_completes_grasp_place_and_return(prepared, scenario_id):
     assert len(offsets) > 2
     assert np.max(abs(np.asarray(offsets) - offsets[0])) < 1e-6
     seated = [step for step in trajectory.steps if step["mode"] == "seated"]
-    assert seated[-1]["piece_mm"] == pytest.approx((400, 200, 46), abs=.5)
+    assert seated[-1]["piece_mm"] == pytest.approx(frames()["seat"].xyz_mm, abs=.5)
     assert seated[0]["piece_mm"] == seated[-1]["piece_mm"]
     arm = arm_indices(model)
     assert np.asarray(trajectory.steps[-1]["qpos"])[arm] == pytest.approx(home_configuration(model)[arm])

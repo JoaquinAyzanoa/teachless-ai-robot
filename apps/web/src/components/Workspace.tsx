@@ -3,6 +3,7 @@ import { artifactUrl, command, type Attachment, type SessionEvent } from "../api
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
+import { ScenarioGrid, type Batch } from "../simulation/ScenarioGrid";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
@@ -33,6 +34,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
   const [playingOriginal, setPlayingOriginal] = useState(false);
+  const [showScenarios, setShowScenarios] = useState(false);
   const [support, setSupport] = useState("base0");
   const [bindingError, setBindingError] = useState(false);
 
@@ -70,15 +72,28 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       value.parent_revision === revision)) as
     (Drawing & { label: string; before_mm: number; after_mm: number }) | undefined;
   const drawing = variant ?? originalDrawing;
+  const program = [...events].reverse().map(({ event }) => custom(event, "candidate.ready"))
+    .find((value) => value?.geometry_revision && value.geometry_revision === revision);
+  const batch = [...events].reverse().map(({ event }) => custom(event, "simulation.completed"))
+    .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
+  const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
+    .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
-    <h2>{copy.workspace}</h2>
+    <div className="actions">
+      <h2>{copy.workspace}</h2>
+      {program && <button aria-pressed={showScenarios} onClick={() => setShowScenarios(!showScenarios)}>
+        {showScenarios ? copy.showSource : copy.scenarios}
+      </button>}
+    </div>
     {evidence ? <div>
       <button onClick={closeEvidence}>{copy.closeEvidence}</button>
       <Suspense fallback={<p>{copy.evidencePending}</p>}>
         <PointGraph key={JSON.stringify(evidence)} session={session} target={evidence} copy={copy} />
       </Suspense>
-    </div> : attachment ? <div className="artifact">
+    </div> : showScenarios && program ? <ScenarioGrid key={batch?.batch_id ?? program.revision_id}
+      copy={copy} session={session} batch={batch} progress={simulationProgress} />
+      : attachment ? <div className="artifact">
       <div className="artifact-header">
         <strong>{attachment.filename}</strong>
         <span>{copy.original} · {attachment.revision_id.slice(0, 15)}</span>

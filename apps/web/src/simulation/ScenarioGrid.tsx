@@ -1,0 +1,72 @@
+import { lazy, Suspense, useState } from "react";
+import { command } from "../api/session";
+import type { Copy } from "../i18n/text";
+
+const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
+
+export type Result = {
+  scenario_id: string; status: "passed" | "failed" | "inconclusive"; trajectory: string;
+  diagnostic?: { reason: string; step: string; time: number; geometries?: string[]; geom_ids?: number[] };
+};
+export type Batch = {
+  artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
+  results: Result[];
+  proposal?: { transfer_height_mm: number; reason: string } | null;
+};
+
+const IDS = ["A-base0", "A-base90", "A-left", "A-right", "B-base0", "B-base90", "B-left", "B-right"];
+
+export function ScenarioGrid({ batch, session, copy, progress }: {
+  batch?: Batch; session: string; copy: Copy; progress?: { finished: number; passed: number };
+}) {
+  const [detail, setDetail] = useState<Result | null>(null);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const passed = batch?.results.filter((result) => result.status === "passed").length ?? progress?.passed ?? 0;
+  async function correct(decision: string) {
+    if (!batch) return;
+    setBusy(true);
+    setError(false);
+    try {
+      await command(session, "correct_simulation", { artifact_id: batch.artifact_id, decision, comment },
+        batch.geometry_revision);
+      setComment("");
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  return <section className="simulation-grid" aria-label={copy.scenarios}>
+    <strong>{copy.scenarios} · {passed}/8</strong>
+    <div className="scenario-cards">
+      {IDS.map((id) => {
+        const card = batch?.results.find((r) => r.scenario_id === id);
+        return <button type="button" className="scenario-card" key={id} disabled={!card}
+          aria-pressed={detail?.scenario_id === id} onClick={() => card && setDetail(card)}>
+          <b>{id}</b>
+          {card && <span className={`scenario-icon ${card.status}`}>
+            {card.status === "passed" ? "✓" : card.status === "failed" ? "×" : "?"}
+          </span>}
+          <span>{card?.diagnostic ? `${card.diagnostic.step} · ${card.diagnostic.reason}`
+            : card ? copy.complete : copy.working}</span>
+        </button>;
+      })}
+    </div>
+    {detail && <div>
+      <p>{detail.scenario_id} {detail.diagnostic?.geometries?.join(" · ")}</p>
+      <Suspense fallback={<p>{copy.connect}</p>}>
+        <RobotPlayback key={detail.trajectory} session={session} artifactId={detail.trajectory} copy={copy}
+          initialTime={detail.diagnostic?.time} />
+      </Suspense>
+    </div>}
+    {batch?.proposal && <section className="card rule-review">
+      <strong>{copy.proposedCorrection}</strong>
+      <p>{copy.raiseTransfer} · {batch.proposal.transfer_height_mm} mm</p>
+      <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
+      <div className="actions">
+        <button className="primary" onClick={() => void correct("accept")} disabled={busy}>{copy.acceptCorrection}</button>
+        <button onClick={() => void correct("comment")} disabled={busy || !comment.trim()}>{copy.comment}</button>
+      </div>
+      {error && <span role="alert">{copy.actionError}</span>}
+    </section>}
+  </section>;
+}
