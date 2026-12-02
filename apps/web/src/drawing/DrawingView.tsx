@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { artifactUrl, request } from "../api/session";
 import type { Copy } from "../i18n/text";
+import { markerHits, pointInView } from "./hitTest";
 
 export type Drawing = {
   source_id: string; revision_id: string; drawing_id: string; mapping_id: string; mesh_id: string;
@@ -18,6 +19,9 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
   const [map, setMap] = useState<DrawingMap | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [stroke, setStroke] = useState<DOMPoint[]>([]);
+  const [candidates, setCandidates] = useState<Dimension[]>([]);
+  const marking = useRef<DOMPoint[] | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -33,6 +37,7 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
 
   function select(dimension: Dimension) {
     setFocus(dimension.dimension_id);
+    setCandidates([]);
     onSelect?.(dimension);
   }
 
@@ -45,7 +50,28 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
     </div>
     <div className="sketch-scroll">
       <svg viewBox={`0 0 ${map.width} ${map.height}`} style={{ width: `${zoom * 100}%` }}
-        aria-label={copy.drawing}>
+        aria-label={copy.drawing}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || (event.target as Element).getAttribute("role") === "button") return;
+          const point = pointInView(event.currentTarget, event.clientX, event.clientY);
+          if (!point) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          marking.current = [point];
+          setStroke([point]);
+        }}
+        onPointerMove={(event) => {
+          if (!marking.current) return;
+          const point = pointInView(event.currentTarget, event.clientX, event.clientY);
+          if (point) { marking.current.push(point); setStroke([...marking.current]); }
+        }}
+        onPointerCancel={() => { marking.current = null; setStroke([]); }}
+        onPointerUp={() => {
+          if (!marking.current || !map) return;
+          const hits = markerHits(marking.current, map.dimensions);
+          marking.current = null;
+          if (hits.length === 1) select(hits[0]);
+          else setCandidates(hits);
+        }}>
         <image href={artifactUrl(session, drawing.drawing_id)} width={map.width} height={map.height} />
         {map.dimensions.map((dimension) => {
           const [x, y, width, height] = dimension.hit_box;
@@ -62,7 +88,14 @@ export function DrawingView({ drawing, session, copy, onSelect }: {
               }
             }} />;
         })}
+        <polyline points={stroke.map(({ x, y }) => `${x},${y}`).join(" ")}
+          fill="none" stroke="#1a6ff0" strokeWidth="2" pointerEvents="none" />
       </svg>
     </div>
+    {candidates.length > 1 && <div className="actions">
+      {candidates.map((dimension) => <button key={dimension.dimension_id} onClick={() => select(dimension)}>
+        {dimension.label} · {dimension.value_mm} mm
+      </button>)}
+    </div>}
   </div>;
 }

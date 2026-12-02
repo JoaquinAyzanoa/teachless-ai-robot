@@ -3,14 +3,15 @@ import { artifactUrl, type Attachment, type SessionEvent } from "../api/session"
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
-import { DrawingView, type Drawing } from "../drawing/DrawingView";
+import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
 
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
-export function Workspace({ copy, session, attachment, events, sketchFocus }: {
-  copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null;
+export function Workspace({ copy, session, attachment, events, sketchFocus, revision, onDimension }: {
+  copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
+  onDimension: (drawing: Drawing, dimension: Dimension) => void;
 }) {
   const meshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
@@ -50,8 +51,13 @@ export function Workspace({ copy, session, attachment, events, sketchFocus }: {
   const reconstruction = events.map(({ event }) => custom(event, "cad.reconstructed"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Reconstruction | undefined;
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
-  const drawing = events.map(({ event }) => custom(event, "drawing.ready"))
+  const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === drawingSource) as Drawing | undefined;
+  const variant = events.map(({ event }) => custom(event, "variant.ready"))
+    .reverse().find((value) => value && (value.revision_id === revision ||
+      value.parent_revision === revision)) as
+    (Drawing & { label: string; before_mm: number; after_mm: number }) | undefined;
+  const drawing = variant ?? originalDrawing;
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
     <h2>{copy.workspace}</h2>
@@ -67,7 +73,11 @@ export function Workspace({ copy, session, attachment, events, sketchFocus }: {
           {comparisonOpen ? copy.closeComparison : copy.compare}
         </button>}
       </div>
-      {drawingOpen && drawing ? <DrawingView key={drawing.revision_id} drawing={drawing} session={session} copy={copy} />
+      {drawingOpen && drawing ? <>
+          {variant && <p>{variant.label} · {variant.before_mm} → {variant.after_mm} mm</p>}
+          <DrawingView key={drawing.revision_id} drawing={drawing} session={session} copy={copy}
+            onSelect={(dimension) => onDimension(drawing, dimension)} />
+        </>
         : comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />
         : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
           <PartViewer data={model} copy={copy} onFace={setFace} />

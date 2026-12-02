@@ -14,6 +14,12 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "edit_parameter":
+        from backend.app.workflows.edit_selection import edit
+
+        if provider is None:
+            raise RuntimeError("Claude provider is unavailable")
+        return await edit(jobs, store, job, provider)
     if job.operation == "build_original":
         if provider is None:
             raise RuntimeError("Claude provider is unavailable")

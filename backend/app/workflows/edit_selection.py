@@ -1,0 +1,166 @@
+"""Resolve a revision-bound drawing selection and verify the resulting edit."""
+
+import json
+from collections import Counter
+from dataclasses import replace
+from math import dist, isfinite
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import Field, PositiveFloat
+
+from backend.app.agents.cad.agent import cad_attempts, solve
+from backend.app.agents.cad.reconstruct import build_model, measure, reconstruction_publication
+from backend.app.domain.geometry import Contract, Identifier, millimetres
+from backend.app.domain.geometry_report import BuildProposal
+from backend.app.domain.selection import fixed_interval
+from backend.app.tools.cell import profile
+from backend.app.tools.drawing import original_review
+from backend.app.tools.geometry import read_json_output
+from backend.app.workflows.agent_run import job_audit
+
+
+class EditRequest(Contract):
+    mapping_id: Identifier
+    dimension_id: Identifier
+    reference: Literal["min", "max", "center", "axis"] | None = None
+    message: str = Field(min_length=1, max_length=12000)
+
+
+class Intent(Contract):
+    operation: Literal["add", "subtract", "set", "clarify"]
+    value: PositiveFloat | None = None
+    unit: Literal["mm", "cm", "in"] = "mm"
+    clarification: str = ""
+
+
+def affect_target(dimension, intent: Intent, reference: str | None):
+    if intent.operation == "clarify" or intent.value is None:
+        raise ValueError(intent.clarification or "Clarify the intended change")
+    options = dimension["reference_options"]
+    if reference is None and len(options) == 1:
+        reference = options[0]
+    if reference not in options:
+        raise ValueError("Choose the fixed reference in the drawing")
+    amount = millimetres(intent.value, intent.unit)
+    old = dimension["value_mm"]
+    value = {"add": old + amount, "subtract": old - amount, "set": amount}[intent.operation]
+    if not isfinite(value) or value <= 0:
+        raise ValueError("The resulting dimension must be finite and positive")
+    return value, reference
+
+
+def verify_variant(original, candidate, dimension, goal, reference, tolerance_mm=.1):
+    differences = []
+    lo, hi = original["bounds_mm"]
+    new_lo, new_hi = candidate["bounds_mm"]
+    for axis, (a, b) in enumerate(zip(lo, hi)):
+        expected = (a, b)
+        if dimension["feature_id"] == "body" and dimension["axis"] == axis:
+            expected = fixed_interval(a, b, goal, reference)
+        if max(abs(expected[0] - new_lo[axis]), abs(expected[1] - new_hi[axis])) > tolerance_mm:
+            differences.append({"field": f"bounds.{axis}", "expected": expected,
+                                "observed": [new_lo[axis], new_hi[axis]]})
+
+    before = [f for f in original["faces"] if f["kind"] == "CYLINDER"]
+    after = [f for f in candidate["faces"] if f["kind"] == "CYLINDER"]
+    if Counter(f["kind"] for f in original["faces"]) != Counter(f["kind"] for f in candidate["faces"]):
+        differences.append({"field": "surface-topology", "observed": "Surface types or counts changed"})
+    remaining = list(after)
+    for source in before:
+        expected_center = source["center"]
+        if source["id"] == dimension.get("face_id") and dimension["parameter_id"] == "depth":
+            sign = 1 if reference == "min" else -1
+            shift = (goal - source["depth_mm"]) * sign / 2
+            expected_center = tuple(value + shift * axis for value, axis in zip(source["center"], source["axis"]))
+        target = min(remaining, key=lambda x: dist(expected_center, x["center"]), default=None)
+        if target is None or dist(target["center"], expected_center) > tolerance_mm:
+            differences.append({"field": source["id"], "observed": "cylinder moved or missing"})
+            continue
+        remaining.remove(target)
+        for field in ("diameter", "depth"):
+            key = field + "_mm"
+            expected = goal if source["id"] == dimension.get("face_id") and field == dimension["parameter_id"] else source[key]
+            if abs(target[key] - expected) > tolerance_mm:
+                differences.append({"field": f"{source['id']}.{field}",
+                                    "expected_mm": expected, "observed_mm": target[key]})
+    if remaining:
+        differences.append({"field": "additional-cylinders", "count": len(remaining)})
+    return differences
+
+
+def approved_inputs(jobs, store, job, request: EditRequest):
+    with jobs.db.connect() as conn:
+        session = jobs.session_row(conn, job.session_id)
+        if session["active_revision"] != job.source_revision or not job.source_revision:
+            raise ValueError("The selected drawing is no longer active")
+        approved = conn.execute(
+            """SELECT artifact_ids_json FROM reviews WHERE session_id=? AND revision=?
+               AND decision='accept' AND kind IN ('original_drawing','variant_drawing')
+               ORDER BY rowid DESC LIMIT 1""", (job.session_id, job.source_revision),
+        ).fetchone()
+    if approved is None:
+        raise ValueError("Approve this drawing before editing")
+    ids = json.loads(approved["artifact_ids_json"])
+    if request.mapping_id not in ids:
+        raise ValueError("Selection belongs to another drawing")
+    rows = {r["kind"]: r for r in (jobs.artifact(job.session_id, a) for a in ids)}
+    mapping = read_json_output(store.path(rows["drawing_map"]["path"]))
+    dimensions = [d for d in mapping["dimensions"] if d["dimension_id"] == request.dimension_id]
+    if len(dimensions) != 1:
+        raise ValueError("Select exactly one dimension in the active drawing")
+    if mapping["revision_id"] != job.source_revision:
+        raise ValueError("Selection belongs to another revision")
+    return rows, dimensions[0]
+
+
+async def edit(jobs, store, job, provider):
+    request = EditRequest.model_validate(job.payload)
+    rows, dimension = approved_inputs(jobs, store, job, request)
+    original = read_json_output(store.path(rows["geometry_report"]["path"]))
+    prior_plan = BuildProposal.model_validate_json(store.path(rows["cad_proposal"]["path"]).read_bytes())
+    audit = job_audit(jobs, job)
+    response = await solve(
+        provider,
+        f"Interpret the requested numerical change only for this selected dimension {dimension}. "
+        "Return clarify if the message conflicts with the selected feature, or has no clear value. "
+        f"User message: {request.message}",
+        (), Intent, audit,
+    )
+    goal, reference = affect_target(dimension, Intent.model_validate(response.output), request.reference)
+    revision = f"variant-{uuid4().hex}"
+
+    async def attempt(n, previous):
+        instruction = (
+            f"Edit only the selected dimension {dimension}. Target {goal} mm. Fixed reference: {reference}. "
+            "Preserve all other parameters, centers, features and coordinate references. "
+            "If the parameter is shared, split it before changing the selected occurrence. "
+            f"Original constructor: {prior_plan.model_dump_json()}. "
+        )
+        if previous:
+            instruction += f"Independent diagnostics from the previous attempt: {previous['diagnostic']}"
+        answer = await solve(provider, instruction, (), BuildProposal, audit)
+        plan = BuildProposal.model_validate(answer.output)
+        try:
+            model, inputs = await build_model(store, job, f"variant-build-{n}", plan)
+            report, outputs = await measure(store, job, f"variant-inspect-{n}", model, revision)
+        except ValueError as error:
+            return {"status": "retry", "diagnostic": str(error)}
+        changes = verify_variant(original, report, dimension, goal, reference, profile().cad_mm)
+        return {
+            "status": "passed" if not changes else "retry", "diagnostic": changes,
+            "model": model, "inputs": inputs, "outputs": outputs, "plan": plan, "report": report,
+            "comparison": {"passed": not changes, "discrepancies": changes, "worst_point_mm": None},
+        }
+
+    result = await cad_attempts(attempt, audit=audit)
+    if result["status"] != "passed":
+        raise ValueError(f"Variant could not preserve the checked geometry: {result['diagnostic']}")
+    publication = reconstruction_publication(store, rows["step"], revision, result)
+    publication = await original_review(store, job, publication)
+    event = {"type": "CUSTOM", "name": "variant.ready", "value": {
+        **publication.events[-1]["value"], "parent_revision": job.source_revision,
+        "dimension_id": dimension["dimension_id"], "label": dimension["label"],
+        "before_mm": dimension["value_mm"], "after_mm": goal, "reference": reference,
+    }}
+    return replace(publication, review_kind="variant_drawing", events=(*publication.events, event))

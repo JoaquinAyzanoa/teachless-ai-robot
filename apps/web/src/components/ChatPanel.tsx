@@ -3,6 +3,7 @@ import type { BaseEvent } from "@ag-ui/core";
 import { command, request, type Attachment, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
+import type { Dimension, Drawing } from "../drawing/DrawingView";
 import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
 import { ReviewCard, type Review } from "./ReviewCard";
@@ -19,11 +20,16 @@ function jobInfo(events: SessionEvent[]) {
   return jobs;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus }: {
+export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
   onSketchFocus: (field: string) => void;
+  selected: { dimension: Dimension; drawing: Drawing } | null;
 }) {
   const [draft, setDraft] = useState("");
+  const [reference, setReference] = useState<{ dimension: string; value: string } | null>(null);
+  const options = selected?.dimension.reference_options ?? [];
+  const selectedReference = options.length === 1 ? options[0]
+    : reference?.dimension === selected?.dimension.dimension_id ? reference?.value : undefined;
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const pendingCommand = useRef<{ key: string; id: string } | null>(null);
@@ -51,16 +57,20 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   }
 
   async function send() {
-    if (!draft.trim() || sending) return;
+    if (!draft.trim() || sending || (selected && !selectedReference)) return;
     setSending(true);
     setError(null);
     try {
-      const payload = { message: draft.trim(), artifact_id: attachment?.artifact_id };
+      const kind = selected ? "edit_parameter" : "chat";
+      const payload = selected ? {
+        message: draft.trim(), mapping_id: selected.drawing.mapping_id,
+        dimension_id: selected.dimension.dimension_id, reference: selectedReference,
+      } : { message: draft.trim(), artifact_id: attachment?.artifact_id };
       const key = JSON.stringify([payload, revision]);
       if (pendingCommand.current?.key !== key) {
         pendingCommand.current = { key, id: crypto.randomUUID() };
       }
-      await command(session, "chat", payload, revision, pendingCommand.current.id);
+      await command(session, kind, payload, revision, pendingCommand.current.id);
       pendingCommand.current = null;
       setDraft("");
     } catch {
@@ -112,12 +122,25 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     </div>
     <form className="compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <textarea aria-label={copy.placeholder} placeholder={copy.placeholder} value={draft} onChange={(event) => setDraft(event.target.value)} />
+      {selected && <div className="card">
+        <strong>{selected.dimension.label} · {selected.dimension.value_mm} mm</strong>
+        {options.length > 1 && <label>{copy.fixedReference}
+          <select value={selectedReference ?? ""} onChange={(event) => setReference({
+            dimension: selected.dimension.dimension_id, value: event.target.value,
+          })}>
+            <option value="">{copy.select}</option>
+            {options.map((option) => <option key={option} value={option}>
+              {copy[option as "min" | "max" | "center" | "axis"]}
+            </option>)}
+          </select>
+        </label>}
+      </div>}
       {attachment && <span>{copy.attachment} · {attachment.filename}</span>}
       <div className="actions">
         <label className="fileButton">{copy.attach}
           <input type="file" accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => void upload(event.target.files?.[0])} />
         </label>
-        <button className="primary" type="submit" disabled={!draft.trim() || sending}>{copy.send}</button>
+        <button className="primary" type="submit" disabled={!draft.trim() || sending || (!!selected && !selectedReference)}>{copy.send}</button>
       </div>
       {error && <p role="alert">{error}</p>}
     </form>

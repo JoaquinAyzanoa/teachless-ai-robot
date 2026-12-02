@@ -8,13 +8,14 @@ from backend.app.api.catalog import service_jobs
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.sketch import SketchAnswers
 from backend.app.storage.jobs import Conflict, encode
+from backend.app.workflows.edit_selection import EditRequest
 
 router = APIRouter(prefix="/api/v1/sessions")
 
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -77,6 +78,14 @@ def command(session_id: str, value: Command):
                 if chat.artifact_id:
                     jobs.artifact(session_id, chat.artifact_id)
                 payload = chat.model_dump()
+            case "edit_parameter":
+                if value.revision_id is None:
+                    raise ValueError("Approve the original drawing before editing")
+                request = EditRequest.model_validate(value.payload)
+                row = jobs.artifact(session_id, request.mapping_id)
+                if row["revision"] != value.revision_id:
+                    raise Conflict("Selection belongs to another drawing revision")
+                payload = request.model_dump(mode="json")
             case "answer_fields":
                 answers = SketchAnswers.model_validate(value.payload)
                 jobs.artifact(session_id, answers.artifact_id)
