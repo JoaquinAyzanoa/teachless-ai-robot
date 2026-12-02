@@ -99,6 +99,8 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
             session = jobs.session_row(conn, job.session_id)
             if session["active_revision"] != job.source_revision:
                 return Publication()
+            if job.operation == "discover_rules" and not jobs.rules_authorized(conn, job):
+                return Publication(detail="Waiting for the technician to finish editing")
             if (job.operation == "chat" and job.payload.get("artifact_id")
                     and jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]):
                 return Publication()

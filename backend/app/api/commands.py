@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/v1/sessions")
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "refresh_reference", "correct_simulation", "release"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "editing_decision", "review_rules", "correct_rule", "refresh_reference", "correct_simulation", "release"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -45,6 +45,10 @@ class Review(Contract):
 
 class Locale(Contract):
     locale: Literal["en", "de"]
+
+
+class EditingDecision(Contract):
+    decision: Literal["keep_editing", "finish"]
 
 
 class StatusProbe(Contract):
@@ -70,6 +74,11 @@ def command(session_id: str, value: Command):
                     session_id, review.review_id, review.revision_id, review.decision,
                     review.comment,
                 )}
+            case "editing_decision":
+                editing = EditingDecision.model_validate(value.payload)
+                if value.revision_id is None:
+                    raise ValueError("An approved variant revision is required")
+                return {"job_id": jobs.decide_editing(session_id, value.revision_id, editing.decision)}
             case "locale":
                 locale = Locale.model_validate(value.payload).locale
                 with jobs.db.transaction() as conn:

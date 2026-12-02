@@ -182,7 +182,7 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       jobs.set(id, activity);
     }
     const state = activity;
-    if (custom(event, "chat.message")) state.seq = seq;
+    if (custom(event, "chat.message") || custom(event, "editing.decided")?.decision === "finish") state.seq = seq;
     const drawing = custom(event, "drawing.ready");
     if (drawing) state.drawingRevision = drawing.revision_id;
     if (step) {

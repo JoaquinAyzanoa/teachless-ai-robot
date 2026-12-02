@@ -14,9 +14,13 @@ def review_rules(jobs, store, job):
         raise ValueError("Rule review is out of date")
     with jobs.db.connect() as conn:
         latest = conn.execute(
-            """SELECT json_extract(payload_json,'$.value.review_id') FROM events
-               WHERE session_id=? AND json_extract(payload_json,'$.name')='rules.proposed'
-               ORDER BY seq DESC LIMIT 1""", (job.session_id,),
+            """SELECT json_extract(p.payload_json,'$.value.review_id') AS review_id,
+               EXISTS (SELECT 1 FROM events e WHERE e.session_id=p.session_id AND e.job_id=p.job_id
+                       AND json_extract(e.payload_json,'$.name')='editing.decided'
+                       AND json_extract(e.payload_json,'$.value.decision')='finish'
+                       AND json_extract(e.payload_json,'$.value.revision_id')=?) AS confirmed
+               FROM events p WHERE p.session_id=? AND json_extract(p.payload_json,'$.name')='rules.proposed'
+               ORDER BY p.seq DESC LIMIT 1""", (job.source_revision, job.session_id),
         ).fetchone()
         already_reviewed = conn.execute(
             """SELECT 1 FROM events WHERE session_id=?
@@ -24,7 +28,8 @@ def review_rules(jobs, store, job):
                AND json_extract(payload_json,'$.value.review_id')=?""",
             (job.session_id, request.review_id),
         ).fetchone()
-        if latest is None or latest[0] != request.review_id or already_reviewed:
+        if (latest is None or latest["review_id"] != request.review_id or not latest["confirmed"]
+                or already_reviewed or jobs.editing_in_progress(conn, job.session_id, job.source_revision)):
             raise ValueError("Rule review is out of date")
     decisions = {(item.rule_id, item.rule_revision): item for item in request.decisions}
     entries = {(item["rule"]["rule_id"], item["rule"]["rule_revision"]): item

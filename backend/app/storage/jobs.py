@@ -224,8 +224,6 @@ class Jobs:
                 subject_id=review_id, revision=revision,
                 summary=f"Technician chose {decision} for {row['kind']} {revision}. {comment or ''}",
             )
-            if decision == "accept" and row["kind"] == "variant_drawing":
-                self.enqueue(conn, session_id, f"rules:{revision}", "discover_rules", {}, revision)
             if decision == "accept" and drawing:
                 sketch = conn.execute(
                     """SELECT json_extract(payload_json,'$.value.source_id') FROM events
@@ -237,6 +235,66 @@ class Jobs:
                     self.enqueue(conn, session_id, f"original:{drawing['mesh_id']}", "simulate_reference",
                                  {"artifact_id": drawing["mesh_id"], "source_id": sketch[0]}, revision)
             return updated
+
+    def decide_editing(self, session_id: str, revision: str, decision: str) -> str | None:
+        with self.db.transaction() as conn:
+            session = self.session_row(conn, session_id)
+            if session["active_revision"] != revision or not conn.execute(
+                """SELECT 1 FROM reviews WHERE session_id=? AND revision=?
+                   AND kind='variant_drawing' AND decision='accept'""", (session_id, revision),
+            ).fetchone():
+                raise Conflict("Approve the current variant drawing before finishing edits")
+            upload = conn.execute(
+                """SELECT MAX(seq) FROM events WHERE session_id=?
+                   AND json_extract(payload_json,'$.name')='artifact.uploaded'""", (session_id,),
+            ).fetchone()[0]
+            if upload is not None and not conn.execute(
+                """SELECT 1 FROM events WHERE session_id=? AND seq>?
+                   AND json_extract(payload_json,'$.name')='variant.ready'
+                   AND json_extract(payload_json,'$.value.revision_id')=?""", (session_id, upload, revision),
+            ).fetchone():
+                raise Conflict("This variant belongs to a previous attachment")
+            prior = conn.execute(
+                """SELECT job_id,json_extract(payload_json,'$.value.decision') AS decision
+                   FROM events WHERE session_id=? AND json_extract(payload_json,'$.name')='editing.decided'
+                   AND json_extract(payload_json,'$.value.revision_id')=? ORDER BY seq DESC LIMIT 1""",
+                (session_id, revision),
+            ).fetchone()
+            if prior and prior["decision"] == decision:
+                return prior["job_id"]
+            if prior and prior["decision"] == "finish":
+                raise Conflict("Editing was already confirmed for this revision")
+            if decision == "finish":
+                if self.editing_in_progress(conn, session_id, revision):
+                    raise Conflict("Finish reviewing the current CAD change first")
+                job_id = self.enqueue(conn, session_id, f"rules:confirmed:{revision}", "discover_rules", {}, revision)
+            else:
+                job_id = None
+            self.event(conn, session_id, {"type": "CUSTOM", "name": "editing.decided", "value": {
+                "revision_id": revision, "decision": decision,
+            }}, job_id)
+            return job_id
+
+    @staticmethod
+    def editing_in_progress(conn, session_id: str, revision: str) -> bool:
+        return conn.execute(
+            """SELECT 1 FROM jobs WHERE session_id=? AND source_revision=?
+               AND operation='edit_parameter' AND state IN ('queued','running')
+               UNION ALL
+               SELECT 1 FROM reviews WHERE session_id=? AND source_revision=?
+               AND kind='variant_drawing' AND decision IS NULL LIMIT 1""",
+            (session_id, revision, session_id, revision),
+        ).fetchone() is not None
+
+    @staticmethod
+    def rules_authorized(conn, job: Job) -> bool:
+        return conn.execute(
+            """SELECT 1 FROM events WHERE session_id=? AND job_id=?
+               AND json_extract(payload_json,'$.name')='editing.decided'
+               AND json_extract(payload_json,'$.value.decision')='finish'
+               AND json_extract(payload_json,'$.value.revision_id')=?""",
+            (job.session_id, job.id, job.source_revision),
+        ).fetchone() is not None
 
     def events(self, session_id, after=0, limit=100):
         with self.db.connect() as conn:

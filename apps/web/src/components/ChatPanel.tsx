@@ -13,6 +13,7 @@ import type { Sketch } from "../sketch/SketchOverlay";
 import { ValidationActivity, correctionMessage } from "../simulation/ValidationActivity";
 import type { validationHistory } from "../simulation/validation";
 import { ReviewCard, type Review } from "./ReviewCard";
+import { EditingReview } from "./EditingReview";
 
 import { ChatActivity, TraceIcon } from "./ChatActivity";
 import { actorLabels, chatActivity } from "../state/executionTrace";
@@ -75,6 +76,24 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const live = [...activities.values()].reverse().find((activity) =>
     activity.state === "running" && activity.operation !== "preview_step");
   const unattended = unattendedDrawings(events);
+  const currentAttachmentIndex = attachment ? events.findIndex(({ event }) =>
+    custom(event, "artifact.uploaded")?.artifact_id === attachment.artifact_id) : -1;
+  const attachmentEvents = events.slice(currentAttachmentIndex + 1);
+  const variants = new Map(attachmentEvents.flatMap(({ event }) => {
+    const variant = custom(event, "variant.ready");
+    return variant ? [[variant.revision_id as string, variant.parent_revision as string] as const] : [];
+  }));
+  const acceptedVariant = revision !== null && variants.has(revision) && [...reviews.values()].some((review) =>
+    review.kind === "variant_drawing" && review.revision_id === revision && review.decision === "accept");
+  const editingJob = [...activities.values()].some((activity) => activity.operation === "edit_parameter" &&
+    ["queued", "running", "cancelling"].includes(activity.state));
+  const pendingVariant = [...reviews.values()].some((review) => review.kind === "variant_drawing" &&
+    !review.decision && variants.get(review.revision_id) === revision);
+  const editingInProgress = editingJob || pendingVariant;
+  const editingChoice = [...attachmentEvents].reverse().find(({ event }) =>
+    custom(event, "editing.decided")?.revision_id === revision && revision !== null);
+  const editingDecision = editingChoice && custom(editingChoice.event, "editing.decided")?.decision;
+  const finishedAt = editingDecision === "finish" ? editingChoice?.seq : undefined;
   const candidateEvent = [...events].reverse().find(({ event }) =>
     custom(event, "candidate.ready")?.geometry_revision === revision
     || custom(event, "candidate.pending")?.revision_id === revision);
@@ -84,9 +103,12 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const releaseDecision = [...events].reverse().map(({ event }) => custom(event, "release.decided"))
     .find((value) => value?.release_id && value.release_id === release?.review_id)?.decision;
   const pending = candidateEvent && custom(candidateEvent.event, "candidate.pending") as Pending | undefined;
-  const ruleProposal = [...events].reverse().map(({ event }) => custom(event, "rules.proposed"))
+  const ruleProposal = [...attachmentEvents].reverse().filter(({ seq }) => finishedAt === undefined || seq > finishedAt)
+    .map(({ event }) => custom(event, "rules.proposed"))
     .find((value) => value?.variant_revision === revision) as RuleProposal | undefined;
   const reviewedRules = new Set(events.map(({ event }) => custom(event, "rules.reviewed")?.review_id));
+  const rulesAlreadyReviewed = !!ruleProposal && reviewedRules.has(ruleProposal.review_id);
+  const showEditingReview = acceptedVariant && !editingInProgress && finishedAt === undefined && !rulesAlreadyReviewed;
   const sketches = events.map(({ event }) => custom(event, "sketch.ready"))
     .filter((value): value is Sketch => value !== null && value.missing.length > 0);
   const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
@@ -195,9 +217,11 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const decision = validation.decisions.get(seq);
         if (decision) return <Message key={seq} text={correctionMessage(decision, copy)} user copy={copy} />;
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
+        const editing = custom(event, "editing.decided");
         const activity = activities.get(seq);
-        if (user || response || activity) return <Fragment key={seq}>
+        if (user || response || editing || activity) return <Fragment key={seq}>
           {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />}
+          {editing && <Message text={editing.decision === "finish" ? copy.editingFinishedMessage : copy.editingContinuedMessage} user copy={copy} />}
           {activity && !(activity.operation === "validate_batch" && activity.state === "completed" && activity.progress) &&
             <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
             invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />}
@@ -205,6 +229,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const requested = custom(event, "review.requested");
         const review = requested && reviews.get(requested.review_id);
         if (review && (unattended.has(review.revision_id) ||
+            (!review.decision && review.kind === "variant_drawing" && variants.get(review.revision_id) !== revision) ||
             (!review.decision && review.source_id && review.source_id !== attachment?.artifact_id))) return null;
         return review ? <ReviewCard key={seq} review={review} copy={copy}
           decide={async (review, decision, comment) => {
@@ -212,16 +237,18 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
               decision, comment: comment || null }, review.revision_id);
           }} /> : null;
       })}
+      {showEditingReview && revision && <EditingReview key={revision} copy={copy} session={session} revision={revision}
+        keepEditing={editingDecision === "keep_editing"} disabled={sending || pendingUpload} />}
       {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
         copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
         focus={onSketchFocus} />)}
-      {release && <ReleasePanel key={release.review_id} release={release} decision={releaseDecision}
+      {release && !editingInProgress && <ReleasePanel key={release.review_id} release={release} decision={releaseDecision}
         copy={copy} locale={locale} session={session} />}
-      {candidate && <CandidateView copy={copy} candidate={candidate}
+      {candidate && !editingInProgress && <CandidateView copy={copy} candidate={candidate}
         select={(point) => onEvidence({ kind: "point", candidate: candidate.revision_id, point: point.point_id })} />}
-      {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending}
+      {pending && !editingInProgress && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending}
         inspect={(candidate, point) => onEvidence({ kind: "point", candidate, point })} />}
-      {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
+      {ruleProposal && !editingInProgress && (finishedAt !== undefined || rulesAlreadyReviewed) && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
     </div>
     <form className="compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
