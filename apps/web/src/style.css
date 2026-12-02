@@ -184,8 +184,7 @@ label { display: grid; gap: 5px; }
 .sketch-scroll { max-height: 65vh; overflow: auto; background: var(--ice-blue); border-radius: 14px; }
 .sketch-scroll svg { display: block; min-width: 100%; }
 .drawing-view { display: flex; flex-direction: column; min-height: 0; gap: 9px; overflow: hidden; }
-.drawing-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.drawing-toolbar strong { font-size: .87rem; color: var(--navy); margin-right: auto; }
+.drawing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .drawing-toolbar button, .drawing-toolbar a { font-size: .8rem; padding: 5px 10px; border-radius: 7px; }
 .drawing-toolbar output { min-width: 44px; font-size: .8rem; text-align: center; font-variant-numeric: tabular-nums; }
 .drawing-paper { padding: 17px; overflow: auto; min-height: 0; flex: 1; scrollbar-width: thin;

@@ -57,7 +57,6 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
   const svgUrl = drawingUrl(session, display.drawing_id);
   return <div className="drawing-view">
     <div className="drawing-toolbar">
-      <strong>{copy.drawing}</strong>
       <button onClick={() => setZoom(1)}>{copy.fitDrawing}</button>
       <button title={copy.zoomOut} disabled={zoom === 1} onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
       <output>{Math.round(zoom * 100)}%</output>
