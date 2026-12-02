@@ -4,6 +4,7 @@ import type { Copy } from "../i18n/text";
 export type Review = {
   review_id: string; revision_id: string; artifact_ids: string[]; kind: string;
   decision?: string;
+  source_id?: string;
 };
 
 export function ReviewCard({ review, copy, decide }: {

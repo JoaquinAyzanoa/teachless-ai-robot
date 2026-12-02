@@ -24,6 +24,9 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             state = "cancelled"
         elif job.operation != "preview_step" and session["active_revision"] != job.source_revision:
             state = "superseded"
+        elif (job.operation == "build_step_original"
+              and jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]):
+            state = "superseded"
         elif result is None:
             state = "failed"
         else:
@@ -78,9 +81,13 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                                  {"artifact_id": value["artifact_id"]}, job.source_revision)
                 if event.get("name") == "mesh.ready":
                     value = event["value"]
-                    jobs.enqueue(conn, job.session_id, f"original:{value['artifact_id']}", "simulate_reference",
-                                 {"artifact_id": value["artifact_id"], "source_id": value["source_id"]},
-                                 session["active_revision"])
+                    source_id = value["source_id"]
+                    if source_id == jobs.latest_upload(conn, job.session_id):
+                        jobs.enqueue(conn, job.session_id, f"original:{value['artifact_id']}", "simulate_reference",
+                                     {"artifact_id": value["artifact_id"], "source_id": source_id},
+                                     session["active_revision"])
+                        jobs.enqueue(conn, job.session_id, f"step-drawing:{source_id}", "build_step_original",
+                                     {"artifact_id": source_id}, session["active_revision"])
                 if event.get("name") in {"rules.reviewed", "rules.corrected"}:
                     artifact_id = event["value"]["artifact_id"]
                     jobs.enqueue(conn, job.session_id, f"compile:{artifact_id}", "compile_candidate",
@@ -110,6 +117,7 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                 jobs.event(conn, job.session_id, {"type": "CUSTOM", "name": "review.requested", "value": {
                     "review_id": review_id, "revision_id": revision,
                     "kind": result.review_kind, "artifact_ids": ids,
+                    **({"source_id": job.payload["artifact_id"]} if job.operation == "build_step_original" else {}),
                 }}, job.id, job.attempt)
         detail = error or (result.detail if result else "")
         conn.execute("UPDATE jobs SET state=?,detail=? WHERE id=?",

@@ -33,6 +33,8 @@ async def original_review(store, job, result):
     drawing, mapping = await generate_drawing(store, job, store.path(model.path), model.revision)
     value = {"revision_id": model.revision, "source_id": evidence["source_id"],
              "drawing_id": drawing.id, "mapping_id": mapping.id, "mesh_id": evidence["mesh"]}
+    if job.operation == "build_step_original":
+        value["auto_open"] = True
     return replace(
         result, artifacts=(*result.artifacts, drawing, mapping), review_kind="original_drawing",
         events=(*result.events, {"type": "CUSTOM", "name": "drawing.ready", "value": value}),

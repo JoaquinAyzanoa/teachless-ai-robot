@@ -59,16 +59,12 @@ def simulate_reference(size, revision, scenario, mesh=None, grasp=None):
 
 def current_binding(jobs, session_id, mesh_id):
     with jobs.db.connect() as conn:
-        last_source = conn.execute(
-            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
-               WHERE session_id=? AND json_extract(payload_json,'$.name')='artifact.uploaded'
-               ORDER BY seq DESC LIMIT 1""", (session_id,),
-        ).fetchone()
+        last_source = jobs.latest_upload(conn, session_id)
         last_proposal = conn.execute(
             """SELECT json_extract(payload_json,'$.value') FROM events
                WHERE session_id=? AND json_extract(payload_json,'$.name')='simulation.binding'
                AND json_extract(payload_json,'$.value.source_id')=?
-               ORDER BY seq DESC LIMIT 1""", (session_id, last_source[0] if last_source else None),
+               ORDER BY seq DESC LIMIT 1""", (session_id, last_source),
         ).fetchone()
     if last_proposal:
         proposal = json.loads(last_proposal[0])

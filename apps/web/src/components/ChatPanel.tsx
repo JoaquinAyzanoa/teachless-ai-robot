@@ -147,7 +147,9 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending} />}
       {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
-      {[...reviews.values()].map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}
+      {[...reviews.values()].filter((review) =>
+        review.decision || !review.source_id || review.source_id === attachment?.artifact_id
+      ).map((review) => <ReviewCard key={review.review_id} review={review} copy={copy}
         decide={async (review, decision, comment) => {
           await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
             decision, comment: comment || null }, review.revision_id);

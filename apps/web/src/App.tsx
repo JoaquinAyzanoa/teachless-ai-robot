@@ -18,8 +18,8 @@ export function App() {
   const [savedSelection, setSavedSelection] = useState<SelectionUpdate | null>(null);
   const [error, setError] = useState(false);
   const [sketchFocus, setSketchFocus] = useState<string | null>(null);
-  const [evidence, setEvidence] = useState<EvidenceTarget | null>(null);
-  const [dimension, setDimension] = useState<{ dimension: Dimension; drawing: Drawing } | null>(null);
+  const [evidence, setEvidence] = useState<{ target: EvidenceTarget; attachmentId?: string } | null>(null);
+  const [dimension, setDimension] = useState<{ dimension: Dimension; drawing: Drawing; attachmentId?: string } | null>(null);
   const [state, dispatch] = useReducer(sessionReducer, initialState);
   const copy = text[locale];
 
@@ -137,11 +137,12 @@ export function App() {
     </header>
     {context && error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
-      <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus} onEvidence={setEvidence}
-        selected={dimension?.drawing.revision_id === revision ? dimension : null} />
-      <Workspace copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
-        evidence={evidence} closeEvidence={() => setEvidence(null)}
-        onDimension={(drawing, dimension) => setDimension({ drawing, dimension })} />
+      <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus}
+        onEvidence={(target) => setEvidence({ target, attachmentId: attachment?.artifact_id })}
+        selected={dimension?.drawing.revision_id === revision && dimension?.attachmentId === attachment?.artifact_id ? dimension : null} />
+      <Workspace key={attachment?.artifact_id ?? "empty"} copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
+        evidence={evidence?.attachmentId === attachment?.artifact_id ? evidence?.target ?? null : null} closeEvidence={() => setEvidence(null)}
+        onDimension={(drawing, dimension) => setDimension({ drawing, dimension, attachmentId: attachment?.artifact_id })} />
     </main> : <main className="startup">
       {error ? <>
         <p role="alert">{copy.actionError}</p>

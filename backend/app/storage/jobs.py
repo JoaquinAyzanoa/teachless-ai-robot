@@ -164,6 +164,15 @@ class Jobs:
                 raise KeyError(artifact_id)
             return row
 
+    @staticmethod
+    def latest_upload(conn, session_id):
+        row = conn.execute(
+            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
+               WHERE session_id=? AND json_extract(payload_json,'$.name')='artifact.uploaded'
+               ORDER BY seq DESC LIMIT 1""", (session_id,),
+        ).fetchone()
+        return row[0] if row else None
+
     def decide(self, session_id, review_id, revision, decision, comment) -> str | None:
         with self.db.transaction() as conn:
             session = self.session_row(conn, session_id)
@@ -178,6 +187,17 @@ class Jobs:
                 return active
             if row["decision"] is not None or row["source_revision"] != active:
                 raise Conflict("Review is no longer pending for the active revision")
+            drawing = None
+            if row["kind"] == "original_drawing":
+                event = conn.execute(
+                    """SELECT json_extract(payload_json,'$.value') FROM events
+                       WHERE session_id=? AND json_extract(payload_json,'$.name')='drawing.ready'
+                       AND json_extract(payload_json,'$.value.revision_id')=?
+                       ORDER BY seq DESC LIMIT 1""", (session_id, revision),
+                ).fetchone()
+                drawing = json.loads(event[0]) if event else None
+                if drawing and drawing.get("auto_open") and drawing["source_id"] != self.latest_upload(conn, session_id):
+                    raise Conflict("This drawing belongs to a previous attachment")
             review = PendingReview(review_id, revision, tuple(json.loads(row["artifact_ids_json"])))
             updated = apply_human_decision(review, ReviewDecision(review_id, revision, decision), active)
             conn.execute("UPDATE reviews SET decision=?,comment=? WHERE id=?",
@@ -196,24 +216,16 @@ class Jobs:
             )
             if decision == "accept" and row["kind"] == "variant_drawing":
                 self.enqueue(conn, session_id, f"rules:{revision}", "discover_rules", {}, revision)
-            if decision == "accept" and row["kind"] == "original_drawing":
-                drawing = conn.execute(
-                    """SELECT json_extract(payload_json,'$.value') FROM events
-                       WHERE session_id=? AND json_extract(payload_json,'$.name')='drawing.ready'
-                       AND json_extract(payload_json,'$.value.revision_id')=?
-                       ORDER BY seq DESC LIMIT 1""", (session_id, revision),
+            if decision == "accept" and drawing:
+                sketch = conn.execute(
+                    """SELECT json_extract(payload_json,'$.value.source_id') FROM events
+                       WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
+                       AND json_extract(payload_json,'$.value.artifact_id')=?
+                       ORDER BY seq DESC LIMIT 1""", (session_id, drawing["source_id"]),
                 ).fetchone()
-                if drawing:
-                    value = json.loads(drawing[0])
-                    sketch = conn.execute(
-                        """SELECT json_extract(payload_json,'$.value.source_id') FROM events
-                           WHERE session_id=? AND json_extract(payload_json,'$.name')='sketch.ready'
-                           AND json_extract(payload_json,'$.value.artifact_id')=?
-                           ORDER BY seq DESC LIMIT 1""", (session_id, value["source_id"]),
-                    ).fetchone()
-                    if sketch:
-                        self.enqueue(conn, session_id, f"original:{value['mesh_id']}", "simulate_reference",
-                                     {"artifact_id": value["mesh_id"], "source_id": sketch[0]}, revision)
+                if sketch:
+                    self.enqueue(conn, session_id, f"original:{drawing['mesh_id']}", "simulate_reference",
+                                 {"artifact_id": drawing["mesh_id"], "source_id": sketch[0]}, revision)
             return updated
 
     def events(self, session_id, after=0, limit=100):

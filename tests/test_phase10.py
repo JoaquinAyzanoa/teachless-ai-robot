@@ -108,14 +108,16 @@ def test_sketch_comparison_verifies_an_individual_hole_coordinate():
     assert (diff["expected_mm"], diff["actual_mm"]) == (26, 25)
 
 
-def test_worker_rebuilds_after_measured_rejection(tmp_path):
+def test_step_upload_builds_a_verified_drawing_without_chat(tmp_path, monkeypatch):
     import asyncio
 
+    from fastapi.testclient import TestClient
+
+    from backend.app.api.catalog import service_jobs
+    from backend.app.api.main import app
     from backend.app.storage.artifacts import ArtifactStore
-    from backend.app.storage.db import Database
-    from backend.app.storage.jobs import Jobs
     from backend.app.worker import run_job
-    from backend.app.workflows.publish import publish
+    from backend.app.workflows.publish import Publication, publish
 
     try:
         if subprocess.run(["podman", "image", "exists", "teachless-cad:local"],
@@ -123,16 +125,22 @@ def test_worker_rebuilds_after_measured_rejection(tmp_path):
             pytest.skip("Podman CAD image is unavailable")
     except (OSError, subprocess.SubprocessError):
         pytest.skip("Podman CAD image is unavailable")
-    jobs = Jobs(Database(tmp_path / "session.sqlite"))
-    store = ArtifactStore(tmp_path)
-    session = jobs.create_session({"cell_version": "cell-v1"})
-    step = tmp_path / "source.step"
-    step.write_bytes((ROOT / "fixtures/parts/housing/housing.step").read_bytes())
-    original = store.seal(step, "upload", "step")
-    with jobs.db.transaction() as conn:
-        jobs.insert_artifact(conn, session, original)
-    jobs.submit(session, "read", "chat", {"message": "Read the original", "artifact_id": original.id}, None)
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    client = TestClient(app)
+    jobs, store = service_jobs(), ArtifactStore(tmp_path)
+    session = jobs.create_session({"cell_version": "cell-v1"}, revision="previous")
+    url = f"/api/v1/sessions/{session}"
+    step = (ROOT / "fixtures/parts/housing/housing.step").read_bytes()
+    uploaded = client.post(f"{url}/uploads", files={"file": ("source.step", step)})
+    assert uploaded.status_code == 201
+    preview = jobs.claim()
+    assert preview.operation == "preview_step"
+    assert publish(jobs, preview, asyncio.run(run_job(jobs, store, preview))) == "completed"
+    playback = jobs.claim()
+    assert playback.operation == "simulate_reference"
+    assert publish(jobs, playback, Publication()) == "completed"
     job = jobs.claim()
+    assert job.operation == "build_step_original" and job.source_revision == "previous"
 
     class CADProvider:
         count = 0
@@ -157,3 +165,18 @@ def test_worker_rebuilds_after_measured_rejection(tmp_path):
     assert provider.count == 2
     assert publish(jobs, job, result) == "completed"
     assert result.events[0]["value"]["passed"]
+    drawing = result.events[-1]["value"]
+    assert drawing["auto_open"] and drawing["source_id"] == uploaded.json()["artifact_id"]
+    assert client.get(f"{url}/artifacts/{drawing['drawing_id']}").status_code == 200
+    snapshot = client.get(url).json()
+    assert snapshot["active_revision"] == "previous"
+    review, = [item["event"]["value"] for item in snapshot["events"]
+               if item["event"].get("name") == "review.requested"]
+    assert review["kind"] == "original_drawing" and review["revision_id"] == drawing["revision_id"]
+    assert review["source_id"] == drawing["source_id"]
+    client.post(f"{url}/uploads", files={"file": ("new.step", step)})
+    decision = client.post(f"{url}/commands", json={
+        "kind": "review", "command_id": "obsolete-drawing", "revision_id": review["revision_id"],
+        "payload": {"review_id": review["review_id"], "revision_id": review["revision_id"], "decision": "accept"},
+    })
+    assert decision.status_code == 409

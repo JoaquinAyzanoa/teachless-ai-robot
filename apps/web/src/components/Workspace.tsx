@@ -15,6 +15,17 @@ const PointGraph = lazy(() => import("../evidence/PointGraph").then(({ PointGrap
 const GraspReview = lazy(() => import("../viewer/GraspReview").then(({ GraspReview }) => ({ default: GraspReview })));
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
+function latestJobEvent(events: SessionEvent[], operation: string, artifactId: string | undefined) {
+  const queued = events.find(({ event }) => {
+    const job = custom(event, "job.queued");
+    return job?.operation === operation && job.artifact_id === artifactId;
+  });
+  const id = (queued?.event.metadata as { jobId?: string } | undefined)?.jobId;
+  return id ? [...events].reverse().find(({ event }) =>
+    (event.metadata as { jobId?: string } | undefined)?.jobId === id &&
+    ["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type))?.event ?? queued?.event : undefined;
+}
+
 export function Workspace({ copy, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence }: {
   copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
   evidence: EvidenceTarget | null; closeEvidence: () => void;
@@ -22,14 +33,11 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
 }) {
   const originalMeshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
-  const previewJob = events.find(({ event }) => {
-    const queued = custom(event, "job.queued");
-    return queued?.operation === "preview_step" && queued.artifact_id === attachment?.artifact_id;
-  });
-  const jobId = (previewJob?.event.metadata as { jobId?: string } | undefined)?.jobId;
-  const lastRun = jobId && [...events].reverse().find(({ event }) =>
-    (event.metadata as { jobId?: string } | undefined)?.jobId === jobId &&
-    ["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type));
+  const preview = latestJobEvent(events, "preview_step", attachment?.artifact_id);
+  const automaticJob = latestJobEvent(events, "build_step_original", attachment?.artifact_id);
+  const uploadIndex = attachment ? events.findIndex(({ event }) =>
+    custom(event, "artifact.uploaded")?.artifact_id === attachment.artifact_id) : -1;
+  const attachmentEvents = events.slice(uploadIndex + 1);
   const [mesh, setMesh] = useState<{ id: string; data: MeshData } | null>(null);
   const [face, setFace] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -54,12 +62,19 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
   const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === drawingSource) as Drawing | undefined;
-  const variant = events.map(({ event }) => custom(event, "variant.ready"))
+  const variant = attachmentEvents.map(({ event }) => custom(event, "variant.ready"))
     .reverse().find((value) => value && (value.revision_id === revision ||
       value.parent_revision === revision)) as
     (Drawing & { label: string; before_mm: number; after_mm: number }) | undefined;
   const drawing = variant ?? originalDrawing;
-  const program = [...events].reverse().map(({ event }) => custom(event, "candidate.ready"))
+  const automaticDrawingId = !variant && originalDrawing?.auto_open ? originalDrawing.drawing_id : undefined;
+  useEffect(() => {
+    if (!automaticDrawingId) return;
+    setDrawingOpen(true);
+    setPlayingOriginal(false);
+    setComparisonOpen(false);
+  }, [automaticDrawingId]);
+  const program = [...attachmentEvents].reverse().map(({ event }) => custom(event, "candidate.ready"))
     .find((value) => value?.geometry_revision && value.geometry_revision === revision);
   const batch = [...events].reverse().map(({ event }) => custom(event, "simulation.completed"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
@@ -104,6 +119,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         <span>{variantOpen && variant ? copy.variant : copy.original} ·
           {" "}{(variantOpen && variant ? variant.revision_id : attachment.revision_id).slice(0, 15)}</span>
         {face && <span>{copy.face} {face}</span>}
+        {automaticJob && ["CUSTOM", "RUN_STARTED"].includes(automaticJob.type) &&
+          <span role="status">{copy.preparingDrawing}</span>}
         {original && <button onClick={() => setPlayingOriginal(!playingOriginal)}>
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
@@ -152,7 +169,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         : <div className="canvas">
           {attachment.kind !== "step"
             ? <img src={artifactUrl(session, attachment.artifact_id)} alt={attachment.filename} />
-            : <p>{error ? copy.viewerError : lastRun && lastRun.event.type === "RUN_ERROR" ? copy.stepError : copy.preparingMesh}</p>}
+            : <p>{error ? copy.viewerError : preview?.type === "RUN_ERROR" ? copy.stepError : copy.preparingMesh}</p>}
         </div>}
     </div> : <div className="canvas"><p>{copy.empty}</p></div>}
   </section>;

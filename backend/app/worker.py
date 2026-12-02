@@ -53,11 +53,16 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.tools.geometry import preview_step
 
         return await preview_step(jobs, store, job)
-    if job.operation in {"discover_rules", "edit_parameter", "build_original", "chat"}:
-        if provider is None:
-            raise RuntimeError("Claude provider is unavailable")
+    if job.operation in {"discover_rules", "edit_parameter", "build_original", "build_step_original", "chat"}:
         with jobs.db.connect() as conn:
             session = jobs.session_row(conn, job.session_id)
+            if job.operation == "build_step_original" and (
+                session["active_revision"] != job.source_revision
+                or jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]
+            ):
+                return Publication()
+        if provider is None:
+            raise RuntimeError("Claude provider is unavailable")
         context = json.loads(session["context_json"])
         locale = context.get("locale")
         revision = session["active_revision"]
@@ -88,7 +93,29 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         artifact_id = job.payload.get("artifact_id")
         if artifact_id:
             artifact = jobs.artifact(job.session_id, artifact_id)
-            if job.operation == "build_original" or (artifact["kind"] == "step" and revision is None):
+            build_original = job.operation in {"build_original", "build_step_original"}
+            if not build_original and artifact["kind"] == "step" and revision is None:
+                with jobs.db.connect() as conn:
+                    queued = conn.execute(
+                        "SELECT state FROM jobs WHERE session_id=? AND command_id=?",
+                        (job.session_id, f"step-drawing:{artifact_id}"),
+                    ).fetchone()
+                    awaiting_review = conn.execute(
+                        """SELECT 1 FROM reviews AS r JOIN events AS e
+                           ON e.session_id=r.session_id AND json_extract(e.payload_json,'$.value.revision_id')=r.revision
+                           WHERE r.session_id=? AND r.kind='original_drawing' AND r.decision IS NULL
+                           AND json_extract(e.payload_json,'$.name')='drawing.ready'
+                           AND json_extract(e.payload_json,'$.value.source_id')=? LIMIT 1""",
+                        (job.session_id, artifact_id),
+                    ).fetchone()
+                if awaiting_review or (queued and queued["state"] in {"queued", "running"}):
+                    message = ("Prüfen Sie die Originalzeichnung, sobald sie bereit ist."
+                               if locale == "de" else "Review the original drawing when it is ready.")
+                    return Publication(events=(
+                        {"type": "CUSTOM", "name": "chat.reply", "value": {"text": message}},
+                    ))
+                build_original = True
+            if build_original:
                 from backend.app.agents.cad.reconstruct import reconstruct
 
                 prior = await notes("cad", message)
