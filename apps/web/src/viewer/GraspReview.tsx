@@ -106,7 +106,9 @@ export function GraspReview({ binding, confirmed, model, copy, session, revision
               <select value={selected[slot]} disabled={pending} onFocus={() => setActive(slot)}
                 onChange={(event) => pick(event.target.value, slot)}>
                 <option value="">{copy.select}</option>
-                {available.map((face) => <option value={face} key={face}>{face}</option>)}
+                {available.map((face) => <option value={face} key={face}>
+                  {copy.face} {model.faces.findIndex((surface) => surface.face_id === face) + 1}
+                </option>)}
               </select>
             </label>
             <button type="button" className="grasp-inspect" style={{ borderColor: colors[slot] }}

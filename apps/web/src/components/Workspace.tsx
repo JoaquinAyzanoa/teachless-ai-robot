@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { ApiError, artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
+import { artifactUrl, command, type Attachment, type SessionEvent } from "../api/session";
+import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
@@ -39,7 +40,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     custom(event, "artifact.uploaded")?.artifact_id === attachment.artifact_id) : -1;
   const attachmentEvents = events.slice(uploadIndex + 1);
   const [mesh, setMesh] = useState<{ id: string; data: MeshData } | null>(null);
-  const [face, setFace] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
@@ -74,8 +74,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     try {
       const result = await command(session, "refresh_reference", { artifact_id: original.artifact_id }, revision);
       setRefreshJob(result.job_id);
-    } catch (error) {
-      setRefreshError(error instanceof ApiError && typeof error.detail === "string" ? error.detail : copy.actionError);
+    } catch {
+      setRefreshError(copy.actionError);
     } finally {
       setRefreshingOriginal(false);
     }
@@ -113,7 +113,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const meshId = draftGrasp && !drawingOpen && !comparisonOpen && !variantOpen && binding ? binding.artifact_id
     : variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
   useEffect(() => {
-    setFace(null);
     setError(false);
     if (!meshId) return;
     const controller = new AbortController();
@@ -146,16 +145,14 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       : attachment ? <div className="artifact">
       <div className="artifact-header">
         <strong>{attachment.filename}</strong>
-        {variantOpen && variant ? <span title={variant.revision_id}>{copy.variant} · {variant.revision_id.slice(0, 15)}</span>
-          : <span title={attachment.revision_id}>{copy.original}</span>}
-        {face && <span>{copy.face} {face}</span>}
+        <span>{variant && (variantOpen || drawingOpen) ? copy.variant : copy.original}</span>
         {automaticJob && ["CUSTOM", "RUN_STARTED"].includes(automaticJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
         {original && <button onClick={() => void toggleOriginal()}>
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
         {confirmed && original?.binding_id === confirmed.artifact_id && !draftGrasp &&
-          <span role="status" title={confirmed.grasp_faces.join(" / ")}>{copy.graspConfirmed}</span>}
+          <span role="status">{copy.graspConfirmed}</span>}
         {binding && original && !draftGrasp && <button onClick={() => {
           setPlayingOriginal(false);
           setDrawingOpen(false);
@@ -186,7 +183,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         </Suspense>
         : refreshFailure ? <p role="alert">{refreshFailure}</p> : <p role="status">{copy.preparingSimulation}</p>
       : drawingOpen && drawing ? <>
-          {variant && <p>{variant.label} · {variant.before_mm} → {variant.after_mm} mm</p>}
+          {variant && <p>{dimensionLabel(variant.label)} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}
             onSelect={(dimension) => onDimension(drawing, dimension)} />
         </>
@@ -196,7 +193,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
             ? <GraspReview key={`${binding.artifact_id}:${binding.proposals ? "ready" : "legacy"}`}
               binding={binding} confirmed={confirmed} model={model} copy={copy} session={session}
               revision={revision} events={events} />
-            : <PartViewer data={model} copy={copy} onFace={setFace} />}
+            : <PartViewer data={model} copy={copy} />}
         </Suspense>
         : sketch ? <SketchOverlay sketch={sketch} session={session} fieldId={sketchFocus} copy={copy} />
         : <div className="canvas">

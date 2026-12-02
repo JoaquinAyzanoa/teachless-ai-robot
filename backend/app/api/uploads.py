@@ -1,9 +1,10 @@
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from PIL import Image, UnidentifiedImageError
 
 from backend.app.api.catalog import service_jobs
@@ -65,7 +66,7 @@ def upload(session_id: str, file: UploadFile):
 
 
 @router.get("/{session_id}/artifacts/{artifact_id}")
-def artifact(session_id: str, artifact_id: str):
+def artifact(session_id: str, artifact_id: str, presentation: bool = False):
     try:
         row = service_jobs().artifact(session_id, artifact_id)
         if row["kind"] in {"release_program", "replay_proof"}:
@@ -73,8 +74,20 @@ def artifact(session_id: str, artifact_id: str):
         path = ArtifactStore(ServiceSettings().data_dir).path(row["path"])
     except (KeyError, FileNotFoundError, ValueError) as error:
         raise HTTPException(404, "Artifact not found") from error
-    return FileResponse(path, media_type=MIMES.get(row["kind"], "application/octet-stream"),
-                        headers={"X-Artifact-Revision": row["revision"], "X-Content-Type-Options": "nosniff"})
+    media_type = MIMES.get(row["kind"], "application/octet-stream")
+    headers = {"X-Artifact-Revision": row["revision"], "X-Content-Type-Options": "nosniff"}
+    if presentation and row["kind"] == "drawing":
+        # Earlier sheets printed the database revision in the title block.
+        # Keep the stored evidence intact and remove the field from its display copy.
+        root = ET.parse(path).getroot()
+        text_nodes = root.findall("{*}text")
+        revision = next((node for node in text_nodes if node.text == "REVISION"), None)
+        if revision is not None:
+            for node in text_nodes:
+                if node.get("x") == revision.get("x"):
+                    root.remove(node)
+            return Response(ET.tostring(root, encoding="utf-8"), media_type=media_type, headers=headers)
+    return FileResponse(path, media_type=media_type, headers=headers)
 
 
 @router.post("/{session_id}/drawings/{drawing_id}/refresh", status_code=202)

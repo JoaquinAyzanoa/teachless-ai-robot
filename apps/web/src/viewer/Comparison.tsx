@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { artifactUrl } from "../api/session";
+import { geometryReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import type { MeshData } from "./mesh";
 
@@ -9,7 +10,7 @@ export type Reconstruction = {
   source_id: string; revision_id: string; original_mesh: string; mesh: string; passed: boolean;
   comparison: {
     worst_point_mm: [number, number, number] | null;
-    discrepancies: { reason: string; expected_mm?: number; actual_mm?: number; face_id?: string }[];
+    discrepancies: { reason: string; expected_mm?: number; actual_mm?: number }[];
     source_to_model?: { distance_mm: number };
     model_to_source?: { distance_mm: number };
   };
@@ -36,7 +37,7 @@ export function Comparison({ session, result, copy }: {
   return <div className="comparison">
     <strong>{copy.original} <span className="blue-marker">●</span> · {copy.reconstruction} <span className="red-marker">●</span></strong>
     <p>{copy.measuredDifference} · {distance.toFixed(2)} mm</p>
-    {report.discrepancies.map((item, index) => <p key={index}>{item.face_id} {item.reason}
+    {report.discrepancies.map((item, index) => <p key={index}>{geometryReason(item.reason, copy)}
       {item.expected_mm != null && item.actual_mm != null ? ` · ${item.expected_mm} → ${item.actual_mm} mm` : ""}</p>)}
     {error ? <p role="alert">{copy.viewerError}</p> : shapes
       ? <Suspense fallback={<p>{copy.preparingMesh}</p>}>

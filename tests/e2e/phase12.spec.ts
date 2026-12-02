@@ -64,6 +64,8 @@ test("the pending variant opens its own 3D mesh", async ({ page }) => {
   } }));
   await page.goto("/");
   await page.getByRole("button", { name: "Show variant solid" }).click();
-  await expect(page.getByText("Variant · variant-r2")).toBeVisible();
+  await expect(page.getByText("Variant", { exact: true })).toBeVisible();
+  await expect(page.getByText("variant-r2")).toHaveCount(0);
+  await expect(page.locator('[title*="variant-r2"]')).toHaveCount(0);
   await expect(page.locator("canvas[aria-label='3D part']")).toBeVisible();
 });

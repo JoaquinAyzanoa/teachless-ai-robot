@@ -60,6 +60,7 @@ test("inspect both proposed faces, correct the pair in 3D and submit the selecte
   const second = review.getByRole("combobox", { name: "Second grasp face", exact: true });
   const confirm = review.getByRole("button", { name: "Confirm grasp faces" });
   await expect(first).toHaveValue("face-2");
+  await expect(first.locator("option:checked")).toHaveText("Face 3");
   await expect(second).toHaveValue("face-3");
   const canvas = page.locator("canvas[aria-label='3D part']");
   await expect(canvas).toBeVisible();

@@ -1,24 +1,15 @@
 import { useRef, useState } from "react";
 import { command } from "../api/session";
+import { contextLabel, displayExplanation, fieldLabel, frameLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
+import { formula, type Expr } from "./formula";
 
-type Expr = { op: "constant"; value_mm: number } | { op: "field"; id: string }
-  | { op: "scale"; factor: number; arg: Expr } | { op: "add" | "subtract"; left: Expr; right: Expr };
 type Assessment = { program_id: string; expected_mm: number; observed_mm: number; passed: boolean };
 export type RuleProposal = {
   review_id: string; artifact_id: string; variant_revision: string;
   entries: { rule: { rule_id: string; rule_revision: string; target: string; frame: string;
     expr: Expr; contexts: string[]; explanation: string }; train: Assessment[]; holdout: Assessment[] }[];
 };
-
-function formula(expression: Expr): string {
-  switch (expression.op) {
-    case "constant": return `${expression.value_mm} mm`;
-    case "field": return expression.id;
-    case "scale": return `${expression.factor} × (${formula(expression.arg)})`;
-    default: return `(${formula(expression.left)} ${expression.op === "add" ? "+" : "−"} ${formula(expression.right)})`;
-  }
-}
 
 export function RuleReview({ proposal, copy, session, reviewed }: {
   proposal: RuleProposal; copy: Copy; session: string; reviewed: boolean;
@@ -48,15 +39,15 @@ export function RuleReview({ proposal, copy, session, reviewed }: {
     {reviewed ? <p>{copy.rulesReviewed}</p> : proposal.entries.map(({ rule, train, holdout }) => {
       const key = rule.rule_id;
       return <div key={key} className="rule-row">
-        <b>{rule.target} · {rule.frame}</b>
-        <p><code>{formula(rule.expr)}</code></p>
-        <p>{rule.explanation}</p>
-        {rule.contexts.length > 0 && <p>{rule.contexts.join(", ")}</p>}
+        <b>{fieldLabel(rule.target, copy)} · {frameLabel(rule.frame, copy)}</b>
+        <p><code>{formula(rule.expr, copy)}</code></p>
+        <p>{displayExplanation(rule.explanation)}</p>
+        {rule.contexts.length > 0 && <p>{rule.contexts.map((context) => contextLabel(context, copy)).join(", ")}</p>}
         <details>
           <summary>{copy.training} {train.filter(({ passed }) => passed).length}/{train.length} ·
             {" "}{copy.holdout} {holdout.filter(({ passed }) => passed).length}/{holdout.length}</summary>
-          {[...train, ...holdout].map((row) => <p key={row.program_id}>
-            {row.passed ? "✓" : "×"} {row.program_id} · {row.expected_mm} / {row.observed_mm} mm
+          {[...train, ...holdout].map((row, index) => <p key={row.program_id}>
+            {row.passed ? "✓" : "×"} {copy.historicalExample} {index + 1} · {row.expected_mm} / {row.observed_mm} mm
           </p>)}
         </details>
         <div className="actions">

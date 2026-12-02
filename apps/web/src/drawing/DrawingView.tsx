@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { artifactUrl, request } from "../api/session";
+import { drawingUrl, request } from "../api/session";
+import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { markerHits, pointInView } from "./hitTest";
 
@@ -52,10 +53,10 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
     onSelect?.(dimension);
   }
 
-  const svgUrl = artifactUrl(session, display.drawing_id);
+  const svgUrl = drawingUrl(session, display.drawing_id);
   return <div className="drawing-view">
     <div className="drawing-toolbar">
-      <strong title={drawing.revision_id}>{copy.drawing}</strong>
+      <strong>{copy.drawing}</strong>
       <button onClick={() => setZoom(1)}>{copy.fitDrawing}</button>
       <button title={copy.zoomOut} disabled={zoom === 1} onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
       <output>{Math.round(zoom * 100)}%</output>
@@ -90,7 +91,7 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
         {map.dimensions.map((dimension) => {
           const [x, y, width, height] = dimension.hit_box;
           return <rect key={dimension.dimension_id} x={x} y={y} width={width} height={height}
-            role="button" aria-label={`${dimension.label} ${dimension.value_mm} mm`}
+            role="button" aria-label={`${dimensionLabel(dimension.label)} ${dimension.value_mm} mm`}
             aria-pressed={focus === dimension.dimension_id}
             fill={focus === dimension.dimension_id ? "#1a6ff033" : "transparent"}
             stroke={focus === dimension.dimension_id ? "#1a6ff0" : "transparent"}
@@ -108,7 +109,7 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
     </div>
     {candidates.length > 1 && <div className="actions">
       {candidates.map((dimension) => <button key={dimension.dimension_id} onClick={() => select(dimension)}>
-        {dimension.label} · {dimension.value_mm} mm
+        {dimensionLabel(dimension.label)} · {dimension.value_mm} mm
       </button>)}
     </div>}
   </div>;

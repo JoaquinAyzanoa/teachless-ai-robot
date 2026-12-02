@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
+import { dimensionLabel, displayExplanation } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import type { Dimension, Drawing } from "../drawing/DrawingView";
@@ -161,7 +162,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       <Message text={copy.welcome} copy={copy} />
       {events.map(({ seq, event }) => {
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
-        if (user || response) return <Message key={seq} text={(user ?? response).text} user={!!user} copy={copy} />;
+        if (user || response) return <Message key={seq} text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />;
         const activity = activities.get(seq);
         if (activity) return <ChatActivity key={seq} activity={activity} copy={copy}
           invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />;
@@ -194,7 +195,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           }
         }} />
       {selected && <div className="card">
-        <strong>{selected.dimension.label} · {selected.dimension.value_mm} mm</strong>
+        <strong>{dimensionLabel(selected.dimension.label)} · {selected.dimension.value_mm} mm</strong>
         {options.length > 1 && <label>{copy.fixedReference}
           <select value={selectedReference ?? ""} onChange={(event) => setReference({
             dimension: selected.dimension.dimension_id, value: event.target.value,

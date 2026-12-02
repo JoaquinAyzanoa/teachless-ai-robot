@@ -5,6 +5,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { artifactUrl } from "../api/session";
+import { movementLabel, simulationReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 
 type Geometry = {
@@ -148,10 +149,11 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0 }: {
     drawAt.current(value);
   }
 
+  const movement = movementLabel(step, copy);
   return <section className="playback" aria-label={copy.simulation}>
     <div className="viewer"><div className="viewport" ref={view} /></div>
     {error && <p role="alert">{copy.viewerError}</p>}
-    {data?.diagnostic && <p role="alert">{data.diagnostic.reason}</p>}
+    {data?.diagnostic && <p role="alert">{simulationReason(data.diagnostic.reason, copy)}</p>}
     <div className="actions">
       <button disabled={!duration} onClick={() => {
         if (current.current >= duration) seek(0);
@@ -159,7 +161,7 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0 }: {
       }}>{playing ? copy.pause : copy.play}</button>
       <input aria-label={copy.playbackTime} type="range" min={0} max={duration} step=".01"
         value={time} onChange={(event) => seek(Number(event.target.value))} />
-      <output>{time.toFixed(2)} s · {step}</output>
+      <output>{time.toFixed(2)} s{movement && ` · ${movement}`}</output>
     </div>
   </section>;
 }

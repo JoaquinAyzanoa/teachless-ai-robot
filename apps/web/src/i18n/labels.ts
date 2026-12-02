@@ -1,0 +1,106 @@
+import type { Copy } from "./text";
+
+const points: Record<string, keyof Copy> = {
+  safe: "safePoint", grasp: "graspPoint", tray_approach: "trayApproach",
+  seat_approach: "fixtureApproach", seat: "placementPoint",
+};
+const frames: Record<string, keyof Copy> = {
+  cell: "robotCell", part: "part", tray: "tray", seat: "fixture", home: "homeFrame",
+};
+const fields: Record<string, keyof Copy> = {
+  "part.length": "partLength", "part.width": "partWidth", "part.height": "partHeight",
+  "grasp.x": "graspX", "tray_approach.z": "trayApproachZ",
+  length: "partLength", width: "partWidth", height: "partHeight",
+};
+const movements: Record<string, keyof Copy> = {
+  start: "start", safe: "safePoint", open: "openGripper", approach: "approach", lower: "lowerPart",
+  close: "closeGripper", lift: "liftPart", transfer: "transfer", "lower-seat": "lowerFixture",
+  release: "releasePart", withdraw: "withdraw", return: "returnSafe",
+};
+const orientations: Record<string, keyof Copy> = {
+  base0: "base", base90: "baseRotated", left: "leftSide", right: "rightSide",
+};
+
+export function pointLabel(id: string, copy: Copy, index?: number) {
+  return points[id] ? copy[points[id]] : index === undefined ? copy.point : `${copy.point} ${index + 1}`;
+}
+
+export function frameLabel(id: string, copy: Copy) {
+  return copy[frames[id] ?? "frame"];
+}
+
+export function fieldLabel(id: string, copy: Copy, fallback: keyof Copy = "parameter") {
+  return copy[fields[id] ?? fallback];
+}
+
+export function movementLabel(id: string, copy: Copy) {
+  return movements[id] ? copy[movements[id]] : undefined;
+}
+
+export function scenarioLabel(id: string, copy: Copy) {
+  const match = /^([AB])-(base0|base90|left|right)$/.exec(id);
+  return match ? `${copy.tray} ${match[1]} · ${copy[orientations[match[2]]]}` : copy.scenarios;
+}
+
+const simulationReasons: Record<string, keyof Copy> = {
+  collision: "collision", "insufficient clearance": "clearance",
+  "sampling budget exhausted": "samplingLimit", "support contact missing": "supportMissing",
+  "grasp contact missing": "graspMissing",
+};
+
+export function simulationReason(reason: string, copy: Copy) {
+  return copy[simulationReasons[reason] ?? "simulationIssue"];
+}
+
+const ruleReasons: Record<string, keyof Copy> = {
+  missing_rule: "missingRule", conflicting_rules: "conflictingRules", missing_input: "missingRuleInput",
+  grasp_outside_part: "graspOutside", reach: "unreachable",
+};
+
+export function ruleReason(reason: string, copy: Copy) {
+  return copy[ruleReasons[reason] ?? "pendingPoints"];
+}
+
+const geometryReasons: Record<string, keyof Copy> = {
+  "missing-cylinder": "missingCylinder", diameter_mm: "diameterDifference",
+  depth_mm: "depthDifference", "through-hole-unverified": "throughUnverified",
+};
+
+export function geometryReason(reason: string, copy: Copy) {
+  return copy[geometryReasons[reason] ?? "geometryDifference"];
+}
+
+export function operationError(message: string, copy: Copy) {
+  if (message.includes("Upload an individual STEP")) return copy.singlePartStep;
+  if (message.includes("Claude")) return copy.modelUnavailable;
+  if (/^(Invalid STEP file|STEP contains an invalid solid|Could not import the STEP)/.test(message)) return copy.invalidStep;
+  return undefined;
+}
+
+export function displayExplanation(value: string) {
+  return value
+    .replace(/\b(?:upload|model|variant|candidate|rule-set|batch|program)-[\da-f]{8,}\b/gi, "")
+    .replace(/\bhist-(?:train|holdout)-\d+\b/gi, "")
+    .replace(/\b(?:[\da-f]{32,64}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "")
+    .replace(/\s+([.,:!?])/g, "$1")
+    .trim();
+}
+
+
+export function componentLabel(id: string, copy: Copy) {
+  const values: Record<string, keyof Copy> = {
+    table: "workTable", tray: "tray", fixture_left: "fixture", fixture_right: "fixture",
+    back_guard: "guard", part: "part", piece: "part",
+  };
+  return values[id] ? copy[values[id]] : undefined;
+}
+
+export function contextLabel(value: string, copy: Copy) {
+  if (value === "Standard tray") return copy.standardTray;
+  if (value === "Tall locator installed") return copy.tallLocator;
+  return displayExplanation(value);
+}
+
+export function dimensionLabel(value: string) {
+  return value.replace(/^Cylinder-(\d+) /i, "Cylinder $1 ");
+}

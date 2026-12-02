@@ -1,10 +1,12 @@
 import cytoscape from "cytoscape";
-import { useEffect, useRef, useState } from "react";
-import { artifactUrl, request } from "../api/session";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { artifactUrl, drawingUrl, request } from "../api/session";
+import { contextLabel, displayExplanation, fieldLabel, frameLabel, pointLabel } from "../i18n/labels";
+import { formula, type Expr } from "../rules/formula";
 import type { Copy } from "../i18n/text";
 
 type EvidenceNode = {
-  id: string; label: string; type: string; revision?: string; frame?: string;
+  id: string; label: string; type: string; frame?: string;
   artifact_id?: string; dimension_id?: string; view?: string; xyz_mm?: number[]; previous_mm?: number;
   value_mm?: number; expected_mm?: number; formula?: string; reason?: string; context?: string;
 };
@@ -12,6 +14,34 @@ type Evidence = {
   status: "pending" | "ready"; root_id: string; nodes: EvidenceNode[];
   edges: { id: string; source: string; target: string; label: string }[];
 };
+
+const nodeKinds: Record<string, keyof Copy> = {
+  Calculation: "calculation", Policy: "cellPolicy", SimulationBatch: "scenarios", Rule: "rule",
+  Decision: "decision", Dimension: "measuredDimension", Parameter: "parameter", Feature: "feature",
+  PartRevision: "partGeometry", Measurement: "measuredDimension", HistoricalProgram: "historicalExample",
+  SourceEvent: "sourceEvent", AgentMemory: "memory", Assignment: "activity",
+};
+
+function nodeLabel(node: EvidenceNode, copy: Copy) {
+  if (node.type === "Point") return pointLabel(node.label, copy);
+  if (node.type === "Frame") return frameLabel(node.label, copy);
+  const kind = nodeKinds[node.type] ?? "evidenceNode";
+  return ["Calculation", "Dimension", "Parameter", "Measurement"].includes(node.type)
+    ? fieldLabel(node.label, copy, kind) : copy[kind];
+}
+
+function viewLabel(view: string, copy: Copy) {
+  if (view === "top") return copy.topView;
+  if (view === "front") return copy.frontView;
+  if (view === "right") return copy.rightView;
+  const section = /^section-(\d+)$/.exec(view);
+  return section ? `${copy.section} ${section[1]}` : undefined;
+}
+
+function readFormula(value: string, copy: Copy) {
+  try { return formula(JSON.parse(value) as Expr, copy); }
+  catch { return undefined; }
+}
 
 export type EvidenceTarget =
   | { kind: "point"; candidate: string; point: string }
@@ -24,6 +54,19 @@ export function PointGraph({ target, session, copy }: {
   const [data, setData] = useState<Evidence | null>(null);
   const [selected, setSelected] = useState<EvidenceNode | null>(null);
   const [error, setError] = useState(false);
+  const labels = useMemo(() => {
+    const nodes = data?.nodes ?? [];
+    const names = nodes.map((node) => nodeLabel(node, copy));
+    const totals = new Map<string, number>();
+    const seen = new Map<string, number>();
+    for (const name of names) totals.set(name, (totals.get(name) ?? 0) + 1);
+    return new Map(nodes.map((node, index) => {
+      const name = names[index];
+      const count = (seen.get(name) ?? 0) + 1;
+      seen.set(name, count);
+      return [node.id, totals.get(name) === 1 ? name : `${name} ${count}`];
+    }));
+  }, [data, copy]);
   const path = target.kind === "point"
     ? `/sessions/${session}/candidates/${target.candidate}/points/${target.point}/evidence`
     : `/sessions/${session}/memories/${encodeURIComponent(target.memory)}/evidence`;
@@ -47,7 +90,10 @@ export function PointGraph({ target, session, copy }: {
     if (!panel.current || data?.status !== "ready") return;
     const instance = cytoscape({
       container: panel.current,
-      elements: [...data.nodes.map((node) => ({ data: node })), ...data.edges.map((edge) => ({ data: edge }))],
+      elements: [
+        ...data.nodes.map((node) => ({ data: { id: node.id, label: labels.get(node.id), type: node.type } })),
+        ...data.edges.map((edge) => ({ data: edge })),
+      ],
       style: [
         { selector: "node", style: {
           "background-color": "#1a6ff0", label: "data(label)", "text-wrap": "ellipsis",
@@ -62,31 +108,37 @@ export function PointGraph({ target, session, copy }: {
       maxZoom: 2.5,
     });
     instance.getElementById(data.root_id).select();
-    instance.on("tap", "node", ({ target }) => setSelected(target.data()));
+    instance.on("tap", "node", ({ target }) => setSelected(data.nodes.find((node) => node.id === target.id()) ?? null));
     return () => { instance.destroy(); };
-  }, [data]);
+  }, [data, labels]);
 
   if (error) return <p role="alert">{copy.actionError}</p>;
   if (data?.status !== "ready") return <p role="status">{copy.evidencePending}</p>;
+  const selectedFrame = selected?.frame && frameLabel(selected.frame, copy);
+  const selectedView = selected?.view && viewLabel(selected.view, copy);
+  const sourceUrl = selected?.artifact_id
+    ? selected.dimension_id
+      ? drawingUrl(session, selected.artifact_id) + `#inspect-${encodeURIComponent(selected.dimension_id)}`
+      : artifactUrl(session, selected.artifact_id)
+    : undefined;
   return <section className="graph-view" aria-label={copy.evidence}>
     <div ref={panel} className="graph-canvas" />
     <label>{copy.evidenceNode}<select value={selected?.id ?? data.root_id}
       onChange={(event) => setSelected(data.nodes.find((node) => node.id === event.target.value) ?? null)}>
-      {data.nodes.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}
+      {data.nodes.map((node) => <option key={node.id} value={node.id}>{labels.get(node.id)}</option>)}
     </select></label>
     {selected && <div className="card">
-      <strong>{selected.label}</strong>
-      <p>{[selected.frame, selected.view, selected.revision].filter(Boolean).join(" · ")}</p>
+      <strong>{labels.get(selected.id)}</strong>
+      {(selectedFrame || selectedView) && <p>{[selectedFrame, selectedView].filter(Boolean).join(" · ")}</p>}
       {selected.xyz_mm && <p>{selected.xyz_mm.join(", ")} mm</p>}
       {selected.previous_mm != null && <span>{selected.previous_mm} → </span>}
       {selected.value_mm != null && <span>{selected.value_mm} mm</span>}
-      {selected.reason && <p>{selected.reason}</p>}
-      {selected.context && <p>{selected.context}</p>}
-      {selected.formula && <pre>{selected.formula}</pre>}
-      {selected.artifact_id && <p><a
-        href={artifactUrl(session, selected.artifact_id) +
-          (selected.dimension_id ? `#inspect-${encodeURIComponent(selected.dimension_id)}` : "")}
-        target="_blank" rel="noreferrer">{copy.openSource}</a></p>}
+      {selected.expected_mm != null && <p>{copy.expected} · {selected.expected_mm} mm</p>}
+      {selected.context && <p>{contextLabel(selected.context, copy)}</p>}
+      {selected.reason && <p>{displayExplanation(selected.reason)}</p>}
+      {selected.type === "AgentMemory" && <p>{displayExplanation(selected.label)}</p>}
+      {selected.formula && <p>{readFormula(selected.formula, copy)}</p>}
+      {sourceUrl && <p><a href={sourceUrl} target="_blank" rel="noreferrer">{copy.openSource}</a></p>}
     </div>}
   </section>;
 }

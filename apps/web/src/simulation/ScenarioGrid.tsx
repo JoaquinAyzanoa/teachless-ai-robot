@@ -1,12 +1,13 @@
 import { lazy, Suspense, useState } from "react";
 import { command } from "../api/session";
+import { componentLabel, movementLabel, scenarioLabel, simulationReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 
 export type Result = {
   scenario_id: string; status: "passed" | "failed" | "inconclusive"; trajectory: string;
-  diagnostic?: { reason: string; step: string; time: number; geometries?: string[]; geom_ids?: number[] };
+  diagnostic?: { reason: string; step: string; time: number; geometries?: string[] };
 };
 export type Batch = {
   artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
@@ -23,6 +24,7 @@ export function ScenarioGrid({ batch, session, copy, progress }: {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const components = detail?.diagnostic?.geometries?.map((geometry) => componentLabel(geometry, copy)).filter(Boolean);
   const passed = batch?.results.filter((result) => result.status === "passed").length ?? progress?.passed ?? 0;
   async function correct(decision: string) {
     if (!batch) return;
@@ -42,17 +44,17 @@ export function ScenarioGrid({ batch, session, copy, progress }: {
         const card = batch?.results.find((r) => r.scenario_id === id);
         return <button type="button" className="scenario-card" key={id} disabled={!card}
           aria-pressed={detail?.scenario_id === id} onClick={() => card && setDetail(card)}>
-          <b>{id}</b>
+          <b>{scenarioLabel(id, copy)}</b>
           {card && <span className={`scenario-icon ${card.status}`}>
             {card.status === "passed" ? "✓" : card.status === "failed" ? "×" : "?"}
           </span>}
-          <span>{card?.diagnostic ? `${card.diagnostic.step} · ${card.diagnostic.reason}`
+          <span>{card?.diagnostic ? `${[movementLabel(card.diagnostic.step, copy), simulationReason(card.diagnostic.reason, copy)].filter(Boolean).join(" · ")}`
             : card ? copy.complete : copy.working}</span>
         </button>;
       })}
     </div>
     {detail && <div>
-      <p>{detail.scenario_id} {detail.diagnostic?.geometries?.join(" · ")}</p>
+      <p>{scenarioLabel(detail.scenario_id, copy)}{components?.length ? ` · ${components.join(" / ")}` : ""}</p>
       <Suspense fallback={<p>{copy.connect}</p>}>
         <RobotPlayback key={detail.trajectory} session={session} artifactId={detail.trajectory} copy={copy}
           initialTime={detail.diagnostic?.time} />

@@ -275,7 +275,7 @@ def specifications(report):
             dimensions.append({
                 "dimension_id": f"dim-{feature_id}-{key}", "feature_id": feature_id,
                 "parameter_id": key, "view_id": f"section-{index}",
-                "label": f"{feature_id.capitalize()} {key}", "value_mm": face[f"{key}_mm"],
+                "label": f"Cylinder {index} {key}", "value_mm": face[f"{key}_mm"],
                 "face_id": face["id"], "center_mm": face["center"], "axis_vector": face["axis"],
                 "anchors_mm": [(center - offset * half).toTuple(),
                                (center + offset * half).toTuple()],
@@ -345,15 +345,14 @@ def draw_section(svg, solid, face, index, dimensions, x, y):
         )
 
 
-def draw_title(svg, height, revision, ratio):
+def draw_title(svg, height, ratio):
     y = height - 79
     elem(svg, "rect", x=24, y=24, width=1002, height=height - 48, fill="none", stroke=INK, stroke_width=1)
     line(svg, (24, y), (1026, y), stroke=INK)
-    for x in (565, 690, 825, 938):
+    for x in (565, 730, 895):
         line(svg, (x, y), (x, height - 24), stroke=INK)
     fields = ((42, "ROBOT VARIANTS", "Part geometry"),
-              (582, "PROJECTION", "Third angle"), (708, "MAIN SCALE", ratio),
-              (843, "UNITS", "mm"), (955, "REVISION", revision[-8:]))
+              (582, "PROJECTION", "Third angle"), (747, "MAIN SCALE", ratio), (912, "UNITS", "mm"))
     for x, label, value in fields:
         lettering(svg, label, x, y + 18, fill=DIMENSION, font_size=10, letter_spacing=1.2)
         lettering(svg, value, x, y + 39, fill=INK, font_size=15, font_weight=600)
@@ -383,7 +382,7 @@ def drawing_sheet(solid, revision):
     hatch = elem(defs, "pattern", id="section-hatch", width=7, height=7,
                  patternUnits="userSpaceOnUse", patternTransform="rotate(45)")
     line(hatch, (0, 0), (0, 7), stroke="#8291a3", stroke_width=1.3)
-    draw_title(svg, height, revision, ratio)
+    draw_title(svg, height, ratio)
 
     left = 123
     right = left + length * scale + 117

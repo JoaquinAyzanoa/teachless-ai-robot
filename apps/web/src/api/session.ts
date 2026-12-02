@@ -51,3 +51,8 @@ export function command<T = { job_id?: string; active_revision?: string | null }
 export function artifactUrl(session: string, artifactId: string): string {
   return `/api/v1/sessions/${session}/artifacts/${artifactId}`;
 }
+
+
+export function drawingUrl(session: string, artifactId: string): string {
+  return `${artifactUrl(session, artifactId)}?presentation=true`;
+}

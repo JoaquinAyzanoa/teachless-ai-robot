@@ -38,7 +38,7 @@ export function ReviewCard({ review, copy, decide }: {
         strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M5 4h14v16H5zM8 16l7-7m-6 2 4 4m-2-6 1 1m1-3 1 1m1-3 2 2" />
       </svg>
-      <strong title={review.revision_id}>{label}</strong>
+      <strong>{label}</strong>
       <span className="review-status">{status ? copy[status] : copy.pending}</span>
     </div>
     {!review.decision && <>

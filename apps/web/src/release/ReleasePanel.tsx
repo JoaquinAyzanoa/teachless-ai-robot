@@ -40,7 +40,7 @@ export function ReleasePanel({ release, decision, copy, session, locale }: {
 
   return <section className="card release" aria-label={copy.finalReview}>
     <strong>{copy.finalReview}</strong>
-    <p>{release.candidate_revision} · 8/8</p>
+    <p>{copy.scenarios} · 8/8</p>
     <button onClick={() => void view()} aria-expanded={program !== null}>{copy.showProgram}</button>
     {program && <pre>{program}</pre>}
     {decision === "accept" ? <div className="actions">

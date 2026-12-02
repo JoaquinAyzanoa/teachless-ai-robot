@@ -39,7 +39,7 @@ def download_program(session_id: str, release_id: str):
         raise HTTPException(409, "Approved program file is unavailable") from error
     if row["digest"] != entry["digest"] or actual != entry["digest"]:
         raise HTTPException(409, "Program no longer matches approved bytes")
-    return FileResponse(path, filename=f"{entry['candidate_revision']}.json", media_type="application/json",
+    return FileResponse(path, filename="robot-program.json", media_type="application/json",
                         headers={"X-Program-SHA256": actual, "Cache-Control": "no-store"})
 
 
@@ -60,6 +60,6 @@ def download_report(session_id: str, release_id: str, locale: Literal["en", "de"
             )
         ]
     return HTMLResponse(render(locale, entry, batch, evidence), headers={
-        "Content-Disposition": f'attachment; filename="{entry["candidate_revision"]}-{locale}-evidence.html"',
+        "Content-Disposition": f'attachment; filename="robot-evidence-{locale}.html"',
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
     })

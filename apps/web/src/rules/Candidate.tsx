@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { command } from "../api/session";
+import { fieldLabel, frameLabel, pointLabel, ruleReason, scenarioLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 
 export type Point = { point_id: string; xyz_mm: [number, number, number]; frame_id: string };
 export type Candidate = { revision_id: string; artifact_id: string; geometry_revision: string; points: Point[] };
 export type Pending = { rule_set_id: string; revision_id: string; points: {
-  point_id: string; target?: string; reason: string; detail?: string; scenarios?: string[];
+  point_id: string; target?: string; reason: string; scenarios?: string[];
 }[] };
 
 export function CandidateView({ copy, candidate, select }: {
@@ -14,10 +15,13 @@ export function CandidateView({ copy, candidate, select }: {
   return <section className="card">
     <strong>{copy.candidate}</strong>
     <ul className="points">
-      {candidate.points.map((point) => <li key={point.point_id}>
-        {select ? <button onClick={() => select(point)}>{point.point_id}</button> : <b>{point.point_id}</b>}
-        {" "}<span>{point.frame_id} · {point.xyz_mm.map((v) => Number(v.toFixed(2))).join(", ")} mm</span>
-      </li>)}
+      {candidate.points.map((point, index) => {
+        const label = pointLabel(point.point_id, copy, index);
+        return <li key={point.point_id}>
+          {select ? <button onClick={() => select(point)}>{label}</button> : <b>{label}</b>}
+          {" "}<span>{frameLabel(point.frame_id, copy)} · {point.xyz_mm.map((v) => Number(v.toFixed(2))).join(", ")} mm</span>
+        </li>;
+      })}
     </ul>
   </section>;
 }
@@ -45,12 +49,13 @@ export function PendingRules({ value, session, copy }: { value: Pending; session
   }
   return <section className="card rule-review">
     <strong>{copy.pendingPoints}</strong>
-    {value.points.map((point) => <p key={point.point_id}>{point.point_id} ·
-      {" "}{point.detail ?? point.reason.replaceAll("_", " ")} {point.scenarios?.join(", ")}</p>)}
+    {value.points.map((point, index) => <p key={point.point_id}>{pointLabel(point.point_id, copy, index)} ·
+      {" "}{ruleReason(point.reason, copy)}
+      {point.scenarios?.length ? ` (${point.scenarios.map((scenario) => scenarioLabel(scenario, copy)).join(", ")})` : ""}</p>)}
     {value.points.some((p) => p.target) && <form className="rule-review"
       onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label>{copy.point}<select value={target} onChange={(event) => setTarget(event.target.value)}>
-        {value.points.filter((p) => p.target).map((p) => <option key={p.target} value={p.target}>{p.target}</option>)}
+        {value.points.flatMap(({ target }) => target ? <option key={target} value={target}>{fieldLabel(target, copy)}</option> : [])}
       </select></label>
       <label>{copy.newValue}<input type="number" step="any" value={amount} required
         onChange={(event) => setAmount(event.target.value)} /></label>

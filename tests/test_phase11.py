@@ -44,6 +44,7 @@ def test_section_dimensions_reference_the_actual_two_holes(tmp_path, cad_ready):
     assert all(f"inspect-{d['dimension_id']}" in ids for d in diameters)
     assert var["revision_id"] == svg.revision
     assert var["sheet_version"] == 1
+    assert "REVISION" not in {node.text for node in root.iter()}
     assert {node.text for node in root.iter() if node.tag.endswith("text")} >= {
         "100", "40", "16", "⌀8", "76", "24", "10 DEEP", "Third angle",
     }
@@ -61,7 +62,10 @@ def test_redrawing_a_saved_sheet_keeps_the_approved_revision(monkeypatch, tmp_pa
     session = jobs.create_session(revision="approved")
     store = ArtifactStore(tmp_path)
     old = tmp_path / "drawing.svg"
-    old.write_text("<svg/>")
+    old_svg = ('<svg xmlns="http://www.w3.org/2000/svg"><text x="955">REVISION</text>'
+               '<text x="955">aabbccdd</text><text x="843">mm</text>'
+               '<view id="inspect-dim-length" viewBox="0 0 230 160"/></svg>')
+    old.write_text(old_svg)
     solid = tmp_path / "model.step"
     shutil.copyfile(ROOT / "fixtures/parts/housing/housing.step", solid)
     drawing = store.seal(old, "r1", "drawing")
@@ -70,6 +74,12 @@ def test_redrawing_a_saved_sheet_keeps_the_approved_revision(monkeypatch, tmp_pa
         for artifact in (drawing, step):
             jobs.insert_artifact(conn, session, artifact)
     client = TestClient(app)
+    source = f"/api/v1/sessions/{session}/artifacts/{drawing.id}"
+    assert client.get(source).text == old_svg
+    presentation = client.get(f"{source}?presentation=true")
+    assert presentation.status_code == 200 and presentation.headers["content-type"] == "image/svg+xml"
+    assert "REVISION" not in presentation.text and "aabbccdd" not in presentation.text
+    assert "inspect-dim-length" in presentation.text and ">mm</" in presentation.text
     url = f"/api/v1/sessions/{session}/drawings/{drawing.id}/refresh"
     response = client.post(url)
     assert response.status_code == 202
@@ -83,7 +93,7 @@ def test_redrawing_a_saved_sheet_keeps_the_approved_revision(monkeypatch, tmp_pa
     assert publish(jobs, job, result) == "completed"
     with jobs.db.connect() as conn:
         assert jobs.session_row(conn, session)["active_revision"] == "approved"
-    assert store.path(drawing.path).read_text() == "<svg/>"
+    assert store.path(drawing.path).read_text() == old_svg
     value = result.events[0]["value"]
     assert value["original_id"] == drawing.id
     mapping = jobs.artifact(session, value["mapping_id"])

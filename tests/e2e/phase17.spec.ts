@@ -27,7 +27,8 @@ test("failures show an X and the correction targets the current batch", async ({
   await page.getByRole("button", { name: "Scenario validation", exact: true }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Scenario validation · 1/8")).toBeVisible();
-  await expect(grid.getByRole("button", { name: /A-left/ })).toContainText("×");
+  await expect(grid.getByRole("button", { name: /Tray A · Left side/ })).toContainText("×");
+  await expect(grid.getByText("Transfer part · Collision")).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({
     kind: "correct_simulation", revision_id: "v1", payload: { artifact_id: "batch-json", decision: "accept" },

@@ -109,10 +109,14 @@ def test_release_replays_all_scenarios_and_preserves_exact_bytes(tmp_path, monke
     assert client.post(f"{prefix}/commands", json=action).status_code == 202
     response = client.get(f"{url}/program")
     assert response.status_code == 200
+    assert response.headers["content-disposition"].endswith('"robot-program.json"')
     assert hashlib.sha256(response.content).hexdigest() == review["program_digest"]
     assert ProgramV1.model_validate_json(response.content) == program
     assert "Robot variant release" in client.get(f"{url}/report").text
     report = client.get(f"{url}/report?locale=de").text
     assert "Freigabe der Robotervariante" in report and "&lt;script&gt;" in report
+    assert "Ablage A · Linke Seite" in report
+    assert f'content="{program.revision}"' in report
+    assert program.revision not in report.split("<h1>", 1)[1]
     assert client.get(f"{url}/program").content == response.content
     assert len([e for e in jobs.events(session_id) if e["payload"].get("name") == "release.decided"]) == 1
