@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.agents.reglas import recovery
 from backend.app.api.catalog import service_jobs
+from backend.app.api.events import public_event
 from backend.app.api.main import app
 from backend.app.infra.settings import ROOT
 from backend.app.storage.artifacts import ArtifactStore
@@ -147,6 +148,23 @@ def test_rules_agent_requires_a_cell_procedure_and_a_matching_failure(monkeypatc
     assert edges == [(batch_key, "SUGGESTS", procedure_key), (procedure_key, "SUPPORTED_BY", source_key)]
     monkeypatch.setattr(recovery, "grip_recovery", lambda _: None)
     assert recovery.suggest_grip_correction(report) is None
+
+
+def test_exhausted_grip_review_is_advice_and_does_not_create_an_adjustment():
+    batch = {"cell_version": "cell-v3", "grip_profile": "gradual", "proposal": None, "results": [
+        {"scenario_id": "A-base-m8", "status": "failed", "diagnostic": {"step": "lower", "reason": "collision"}},
+        {"scenario_id": "A-base-p8", "status": "failed", "diagnostic": {"step": "close", "reason": "grasp contact missing"}},
+    ]}
+    assert recovery.suggest_grip_correction(batch) is None
+    advisory = {"author": "agent", "actions": ["review_gripper_approach", "review_jaw_contact"]}
+    assert recovery.recommend_grip_review(batch) == advisory
+    assert recovery.recommend_grip_review({**batch, "proposal": {"grip_profile": "gradual"}}) is None
+    assert recovery.recommend_grip_review({**batch, "results": [{"status": "passed"}]}) is None
+    event = public_event({"payload": {"type": "CUSTOM", "name": "simulation.completed", "value": batch},
+                          "job_id": None, "attempt": None})
+    assert event["value"]["agent_recommendation"] == advisory
+    assert event["value"]["proposal"] is None
+    assert "agent_recommendation" not in batch
 
 
 def test_saved_failed_closure_offers_an_adjustment_and_rechecks_all_eight(tmp_path, monkeypatch):

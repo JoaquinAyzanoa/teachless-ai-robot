@@ -30,6 +30,7 @@ export type Batch = {
   cell_version?: string; transfer_height_mm?: number | null; results: Result[]; scenario_ids?: string[];
   grip_profile?: "standard" | "gradual";
   proposal?: Proposal | null;
+  agent_recommendation?: { author: "agent"; actions: ("review_gripper_approach" | "review_jaw_contact")[] };
 };
 
 export type SimulationProgress = { finished: number; passed: number; scenario_ids?: string[] };

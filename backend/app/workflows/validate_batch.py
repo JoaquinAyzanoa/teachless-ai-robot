@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from backend.app.agents.reglas.recovery import saved_batch_proposal, suggest_grip_correction
+from backend.app.agents.reglas.recovery import recommend_grip_review, saved_batch_proposal, suggest_grip_correction
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
 from backend.app.tools.cell import CURRENT_CELL_VERSION, scenarios
@@ -97,6 +97,8 @@ async def validate_batch(jobs, store, job):
             "matched": grip_correction is not None,
             "source_kind": grip_correction["procedure"]["source"]["kind"] if grip_correction else None,
         }})
+    if recommendation := recommend_grip_review(report):
+        report["agent_recommendation"] = recommendation
     path = directory / "simulation-batch.json"
     path.write_text(json.dumps(report, allow_nan=False))
     artifact = store.seal(path, program.revision, "simulation_batch")

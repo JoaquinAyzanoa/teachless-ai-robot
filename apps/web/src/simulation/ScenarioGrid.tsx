@@ -100,7 +100,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
       </Suspense>
     </div>}
     {batch?.proposal && canCorrect && decision?.decision !== "reject" && <section className="card rule-review">
-      <strong>{copy.proposedCorrection}</strong>
+      <strong>{copy.agentRecommendation} · {copy.proposedCorrection}</strong>
       <p>{proposalDescription(batch.proposal, copy)}</p>
       {proposalSource(batch.proposal, copy) && <small>{proposalSource(batch.proposal, copy)}</small>}
       <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>

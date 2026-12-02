@@ -31,3 +31,21 @@ def saved_batch_proposal(batch: dict) -> dict | None:
     ):
         return suggest_grip_correction(batch)
     return proposal
+
+
+def recommend_grip_review(batch: dict) -> dict | None:
+    if batch.get("proposal") or batch.get("grip_profile") != "gradual":
+        return None
+
+    actions = set()
+    for row in batch["results"]:
+        if row.get("status") != "failed":
+            continue
+        failure = row.get("diagnostic") or {}
+        step, reason = failure.get("step"), failure.get("reason")
+        if step == "lower" and reason in {"collision", "insufficient clearance"}:
+            actions.add("review_gripper_approach")
+        if step == "close" and reason in {"grasp contact missing", "part did not center"}:
+            actions.add("review_jaw_contact")
+
+    return {"author": "agent", "actions": sorted(actions)} if actions else None

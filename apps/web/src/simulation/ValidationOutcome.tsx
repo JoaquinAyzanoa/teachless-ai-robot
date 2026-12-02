@@ -55,10 +55,14 @@ export function ValidationOutcome({ batch, copy, locale, showRecovery = true }: 
   const gripExhausted = batch.grip_profile === "gradual" && batch.results.some(({ status, diagnostic }) =>
     status === "failed" && (diagnostic?.step === "lower" || diagnostic?.step === "close"));
   const recoveryNote = gripExhausted ? copy.gripCorrectionExhausted : copy.noSimulationCorrection;
+  const recommendation = failed && !batch.proposal && showRecovery && batch.agent_recommendation?.author === "agent"
+    ? batch.agent_recommendation.actions.map((action) => action === "review_gripper_approach"
+      ? copy.reviewGripperApproach : copy.reviewJawContact).join(" ") : undefined;
   const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return <div className="validation-outcome">
     <strong>{failed ? copy.validationBlocked : copy.validationInconclusive}</strong>
     <ul>{[...groups].map(([key, group]) => <li key={key}>{explain(group, format, copy)}</li>)}</ul>
     <p>{failed && !batch.proposal && showRecovery ? recoveryNote : copy.validationReleaseRequirement}</p>
+    {recommendation && <p><b>{copy.agentRecommendation}</b> · {recommendation}</p>}
   </div>;
 }

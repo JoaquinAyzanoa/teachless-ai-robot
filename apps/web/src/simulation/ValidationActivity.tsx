@@ -14,7 +14,7 @@ export function ValidationActivity({ run, copy, locale, inspect }: {
     <p>{height == null ? copy.standardTransfer : `${copy.transferHeight} · ${height} mm`}</p>
     {batch.grip_profile === "gradual" && <p>{copy.gradualGrip}</p>}
     <ValidationOutcome batch={batch} copy={copy} locale={locale} />
-    {batch.proposal && <p>{[copy.proposedCorrection, proposalDescription(batch.proposal, copy),
+    {batch.proposal && <p>{[copy.agentRecommendation, copy.proposedCorrection, proposalDescription(batch.proposal, copy),
       proposalSource(batch.proposal, copy)].filter(Boolean).join(" · ")}</p>}
     <div className="validation-links">
       <button className="activity-action" type="button" onClick={inspect}>{copy.viewScenarios}</button>

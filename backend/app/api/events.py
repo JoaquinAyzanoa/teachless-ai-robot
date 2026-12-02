@@ -9,7 +9,7 @@ from ag_ui.encoder import EventEncoder
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from backend.app.agents.reglas.recovery import saved_batch_proposal
+from backend.app.agents.reglas.recovery import recommend_grip_review, saved_batch_proposal
 from backend.app.api.catalog import service_jobs
 
 router = APIRouter(prefix="/api/v1/sessions")
@@ -26,7 +26,10 @@ def public_event(row):
         batch = payload["value"]
         proposal = saved_batch_proposal(batch)
         if proposal != batch.get("proposal"):
-            payload = {**payload, "value": {**batch, "proposal": proposal}}
+            batch = {**batch, "proposal": proposal}
+        if "agent_recommendation" not in batch and (recommendation := recommend_grip_review(batch)):
+            batch = {**batch, "agent_recommendation": recommendation}
+        payload = {**payload, "value": batch}
     return {
         **payload, "metadata": {"jobId": row["job_id"], "attempt": row["attempt"]},
     }

@@ -125,6 +125,7 @@ test("a failed pickup offers a grip correction in the conversation and workspace
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByRole("button", { name: /Pickup position A · −8°/ })).toContainText("Close gripper · The jaws closed without centering");
   await expect(grid.getByText(/Lower the jaws by 4 mm/)).toBeVisible();
+  await expect(grid.getByText("Agent recommendation · Proposed correction", { exact: true })).toBeVisible();
   await expect(grid.getByText("Source · Demo validation", { exact: true })).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
@@ -160,6 +161,7 @@ test("the final validation explains measured failures, uncertain results and a s
         { type: "CUSTOM", name: "simulation.completed", metadata, value: {
           batch_id: "batch", artifact_id: "batch-json", program_revision: "c1", geometry_revision: "v1",
           scenario_ids: cases, grip_profile: "gradual", results, proposal: null,
+          agent_recommendation: state === "blocked" ? { author: "agent", actions: ["review_gripper_approach", "review_jaw_contact"] } : undefined,
         } }, { type: "RUN_FINISHED", metadata },
       ]),
     ];
@@ -173,15 +175,20 @@ test("the final validation explains measured failures, uncertain results and a s
   await expect(chat.getByText(/2 scenarios · Lower to grasp .*Largest measured overlap 1\.51 mm \(limit 1 mm\)/)).toBeVisible();
   await expect(chat.getByText(/2 scenarios · Close gripper · The jaws did not establish reliable contact/)).toBeVisible();
   await expect(chat.getByText(/Gradual grip was tested\. The cell has no further procedure/)).toBeVisible();
+  await expect(chat.getByText("Agent recommendation", { exact: true })).toBeVisible();
+  await expect(chat.getByText(/Inspect gripper clearance.*Check where both jaws/)).toBeVisible();
   await chat.getByRole("button", { name: "View scenarios" }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Validation completed. Program blocked.")).toBeVisible();
+  await expect(grid.getByText("Agent recommendation", { exact: true })).toBeVisible();
+  await expect(grid.getByRole("button", { name: "Accept correction and rerun" })).toHaveCount(0);
 
   state = "inconclusive";
   await page.reload();
   await expect(chat.getByText("Validation inconclusive.")).toBeVisible();
   await expect(chat.getByText(/1 scenario · Transfer part · Simulation sampling limit reached/)).toBeVisible();
   await expect(chat.getByText("Validation completed. Program blocked.")).toHaveCount(0);
+  await expect(chat.getByText("Agent recommendation", { exact: true })).toHaveCount(0);
 
   state = "interrupted";
   await page.reload();
