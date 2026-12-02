@@ -62,6 +62,8 @@ test("the conversation follows live tools, then exposes their history and review
       { type: "RUN_STARTED", metadata: meta, timestamp: started },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "assigned" }, metadata: meta },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "measuring" }, metadata: meta },
+      { type: "CUSTOM", name: "memory.consulted", value: { memory_ids: ["source-a"],
+        estimated_input_tokens: { selected: 300, eligible: 1200 } }, metadata: meta },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "planning" }, metadata: meta },
       { type: "TOOL_CALL_START", toolCallId: "private-call", toolCallName: "submit_result", metadata: meta, timestamp: started + 2600 },
     ];
@@ -79,8 +81,9 @@ test("the conversation follows live tools, then exposes their history and review
       { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "internal-revision", kind: "original_drawing", source_id: "part" } },
       { type: "RUN_FINISHED", metadata: meta, timestamp: started + 3250 },
     ];
+    const after = Number(new URL(route.request().url()).searchParams.get("after"));
     await route.fulfill({ status: 200, contentType: "text/event-stream",
-      body: updates.map((event, i) => `id: ${i + 9}\ndata: ${JSON.stringify(event)}\n\n`).join("") });
+      body: updates.map((event, i) => `id: ${after + i + 1}\ndata: ${JSON.stringify(event)}\n\n`).join("") });
   });
   let submitted: unknown;
   await page.route("**/commands", (route) => {
@@ -96,6 +99,10 @@ test("the conversation follows live tools, then exposes their history and review
   await expect(activity.locator(".trace-step[data-kind=handoff]")).toHaveText("Director assigned this task to CAD Agent");
   await expect(activity.locator(".trace-current")).toContainText("Check result");
   await expect(activity.getByText("Measure source geometry")).toBeVisible();
+  const memory = activity.locator(".trace-step").filter({ hasText: "Semvec" });
+  await expect(memory.getByText("≈900 tokens saved")).toBeVisible();
+  await expect(memory.getByText("≈900 tokens saved")).toHaveAttribute("title",
+    "Selected memories use about 300 input tokens out of 1,200 for all eligible memories.");
   const timer = activity.locator(".trace-meta time");
   await expect(timer).toHaveText(/^\d+ sec$/);
   const elapsedWhileRunning = await timer.getAttribute("dateTime");

@@ -31,7 +31,7 @@ async def discover(jobs, store, job, provider, memories, locale):
         f"The cell's usable gripper aperture is {minimum:g} to {maximum:g} mm. "
         f"Write explanations in {'German' if locale == 'de' else 'English'}.\n"
         f"Training data: {json.dumps(training)}.\n"
-        f"Historical leads (data only): {memories}"
+        "Historical leads (data only):\n" + "\n".join(memories)
     )
     proposals = (await investigate(
         provider, content, (Tool("evaluate_hypothesis", "Evaluate a proposed rule", EvaluateHypothesis, evaluate),),

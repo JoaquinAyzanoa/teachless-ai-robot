@@ -28,7 +28,7 @@ class AnthropicProvider:
         try:
             async with self._client.messages.stream(
                 model=self._settings.model, max_tokens=self._settings.max_tokens,
-                system=system, messages=messages, tools=tools or None,
+                system=system, messages=messages, **({"tools": tools} if tools else {}),
             ) as stream:
                 if on_result_start is not None:
                     async for event in stream:

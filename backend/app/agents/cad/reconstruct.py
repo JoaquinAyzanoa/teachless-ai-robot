@@ -125,7 +125,7 @@ async def build_model(store, job, name, plan: BuildProposal):
     return path, inputs
 
 
-async def reconstruct(jobs, store, job, source, provider, *, context=()):
+async def reconstruct(jobs, store, job, source, provider, *, load_context=None):
     revision = f"model-{uuid4().hex}"
     audit = job_audit(jobs, job)
     def stage(value):
@@ -143,6 +143,7 @@ async def reconstruct(jobs, store, job, source, provider, *, context=()):
         sketch = Sketch.model_validate(sketch_payload["sketch"])
         geometry = sketch.model_dump_json()
     last_measured = None
+    context = "\n".join(await load_context()) if load_context else ""
 
     async def attempt(index, previous):
         nonlocal last_measured

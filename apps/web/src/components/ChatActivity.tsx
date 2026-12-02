@@ -98,6 +98,8 @@ function StepRow({ step, copy, locale, session, onEvidence }: {
 }) {
   const outcome = step.outcome && copy[step.kind === "scenario" && step.outcome === "completed" ? "passed"
     : step.kind === "scenario" && step.outcome === "inconclusive" ? "inconclusive" : outcomeLabels[step.outcome]];
+  const tokens = step.memoryTokens;
+  const format = new Intl.NumberFormat(locale);
   return <li className="trace-step" data-kind={step.kind} data-outcome={step.outcome}>
     <span className="trace-step-icon"><TraceIcon name={step.kind} size={14} /></span>
     <div className="trace-step-content">
@@ -106,6 +108,10 @@ function StepRow({ step, copy, locale, session, onEvidence }: {
           {" "}<Assignee actor={step.actor} copy={copy} />
         </>}</span>
         {step.engine && <span className="trace-engine">{step.engine}</span>}
+        {tokens && <span className="trace-count" title={copy.memoryTokenDetails
+          .replace("{selected}", format.format(tokens.selected)).replace("{eligible}", format.format(tokens.eligible))}>
+          {copy.memoryTokensSaved.replace("{tokens}", format.format(tokens.eligible - tokens.selected))}
+        </span>}
         {outcome && <span className="trace-outcome">{outcome}</span>}
         {step.duration !== undefined && step.duration >= 100 &&
           <time className="trace-time" dateTime={`PT${step.duration / 1000}S`}>{duration(step.duration, locale)}</time>}

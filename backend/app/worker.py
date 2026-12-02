@@ -7,6 +7,7 @@ import logging
 
 from backend.app.agents.anthropic_client import AnthropicProvider, ProviderUnavailable
 from backend.app.agents.director.agent import finish_specialist, reply
+from backend.app.domain.memory import estimate_memory_tokens, memory_lines
 from backend.app.infra.settings import ClaudeSettings, SemvecSettings, ServiceSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
@@ -32,12 +33,12 @@ def step_drawing_decision(conn, session_id, source_id, active_revision):
     return "new" if row is None else row["decision"] or "pending"
 
 
-async def reconstruct_original(jobs, store, job, artifact, provider, prior, revision):
+async def reconstruct_original(jobs, store, job, artifact, provider, load_context, revision):
     from backend.app.agents.cad.reconstruct import reconstruct
 
     return await finish_specialist(
         "cad", job, revision,
-        lambda: reconstruct(jobs, store, job, artifact, provider, context=prior),
+        lambda: reconstruct(jobs, store, job, artifact, provider, load_context=load_context),
     )
 
 
@@ -112,12 +113,22 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         message = job.payload.get("message", "Inspect the current geometry")
 
         async def notes(role, query):
-            observations = await memory(job, role, query, context) if memory else []
-            if observations:
+            if memory is None:
+                return []
+            recall = await memory(job, role, query, context)
+            lines = memory_lines(recall.selected)
+            if lines:
                 jobs.progress(job, {"type": "CUSTOM", "name": "memory.consulted", "value": {
-                    "role": role, "memory_ids": [item.memory_id for item in observations],
+                    "role": role, "memory_ids": [item.memory_id for item in recall.selected],
+                    "estimated_input_tokens": {
+                        "selected": estimate_memory_tokens(lines),
+                        "eligible": estimate_memory_tokens(memory_lines(recall.eligible)),
+                    },
                 }})
-            return [f"{item.memory_id}: {item.summary}" for item in observations]
+            return lines
+
+        async def cad_context():
+            return await notes("cad", message)
 
         def handoff(role):
             jobs.progress(job, {"type": "CUSTOM", "name": "workflow.handoff", "value": {"role": role}})
@@ -134,16 +145,15 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
             from backend.app.workflows.edit_selection import edit
 
             handoff("cad")
-            prior = await notes("cad", message)
             return await finish_specialist(
-                "cad", job, revision, lambda: edit(jobs, store, job, provider, context=prior),
+                "cad", job, revision, lambda: edit(jobs, store, job, provider, load_context=cad_context),
             )
         artifact_id = job.payload.get("artifact_id")
         if artifact_id:
             artifact = jobs.artifact(job.session_id, artifact_id)
             if job.operation == "build_original":
                 handoff("cad")
-                return await reconstruct_original(jobs, store, job, artifact, provider, await notes("cad", message), revision)
+                return await reconstruct_original(jobs, store, job, artifact, provider, cad_context, revision)
             if artifact["kind"] == "step":
                 with jobs.db.connect() as conn:
                     decision = step_drawing_decision(conn, job.session_id, artifact_id, revision)
@@ -156,7 +166,7 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
                 if decision == "new":
                     jobs.progress(job, {"type": "CUSTOM", "name": "cad.stage", "value": {"stage": "assigned"}})
                     return await reconstruct_original(
-                        jobs, store, job, artifact, provider, await notes("cad", message), revision,
+                        jobs, store, job, artifact, provider, cad_context, revision,
                     )
             if artifact["kind"] in {"png", "jpeg", "webp"}:
                 from backend.app.tools.sketch import analyze_photo

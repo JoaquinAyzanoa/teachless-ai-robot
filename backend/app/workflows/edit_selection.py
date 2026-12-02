@@ -192,7 +192,7 @@ def pocket_bore_cuts(report, cavity):
     )
 
 
-async def edit(jobs, store, job, provider, *, context=()):
+async def edit(jobs, store, job, provider, *, load_context=None):
     request = EditRequest.model_validate(job.payload)
     rows, dimension = approved_inputs(jobs, store, job, request)
     original = read_json_output(store.path(rows["geometry_report"]["path"]))
@@ -235,6 +235,7 @@ async def edit(jobs, store, job, provider, *, context=()):
     revision = f"variant-{uuid4().hex}"
     change = pocket_change(original["bounds_mm"], dimension, goal, reference) if "pocket_bounds_mm" in dimension else None
     bores = pocket_bore_cuts(original, change["before"]) if change and depth_edit else ()
+    context = "\n".join(await load_context()) if load_context and not change else ""
 
     async def attempt(n, previous):
         jobs.stage(job, "plan_variant")

@@ -1,4 +1,6 @@
 import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -7,7 +9,8 @@ from pydantic import SecretStr
 from backend.app.agents.cad.agent import cad_attempts
 from backend.app.domain.geometry import Contract
 from backend.app.domain.memory import MemoryObservation
-from backend.app.infra.settings import SemvecSettings
+from backend.app.agents.anthropic_client import AnthropicProvider
+from backend.app.infra.settings import ClaudeSettings, SemvecSettings
 from backend.app.storage.agent_memory import AgentMemory, record
 from backend.app.storage.db import Database
 from backend.app.storage.jobs import Jobs
@@ -105,13 +108,13 @@ def test_semvec_uses_only_delivered_evidence_authorized_for_role_and_cell(tmp_pa
     memory = AgentMemory(jobs.db, settings, Encoder())
     recall = lambda role, cell: memory.recall(
         "cross section", role, second, cell, "r2", evidence_exists=lambda _: True,
-    )
-    assert recall("cad", "cell-v1") == []
+    ).selected
+    assert recall("cad", "cell-v1") == ()
     with jobs.db.transaction() as conn:
         conn.execute("UPDATE evidence_outbox SET delivered=1")
     assert [o.memory_id for o in recall("cad", "cell-v1")] == [observation.memory_id]
-    assert recall("director", "cell-v1") == []
-    assert recall("cad", "cell-v2") == []
+    assert recall("director", "cell-v1") == ()
+    assert recall("cad", "cell-v2") == ()
 
 
 def test_running_director_publishes_chat_reply(tmp_path):
@@ -134,3 +137,78 @@ def test_running_director_publishes_chat_reply(tmp_path):
     with jobs.db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM memory_observations").fetchone()[0] == 1
     assert jobs.events(session)[-2]["payload"]["value"]["text"].startswith("Bitte")
+
+
+def test_plain_claude_response_omits_the_optional_tools_field():
+    class Messages:
+        @asynccontextmanager
+        async def stream(self, **kwargs):
+            assert "tools" not in kwargs
+            yield self
+
+        async def get_final_message(self):
+            return SimpleNamespace(stop_reason="end_turn", content=[])
+
+    async def verify():
+        provider = AnthropicProvider(ClaudeSettings.model_construct(
+            api_key=SecretStr("test"), model="test", max_tokens=50,
+        ))
+        try:
+            provider._client.messages = Messages()
+            assert await provider.complete("Director", [{"role": "user", "content": "Ready?"}], []) == ("end_turn", [])
+        finally:
+            await provider.close()
+
+    asyncio.run(verify())
+
+
+def test_memory_estimate_compares_prompt_context_with_all_eligible_history(tmp_path):
+    from backend.app.storage.artifacts import ArtifactStore
+    from backend.app.worker import run_job
+
+    class Encoder:
+        def encode(self, texts):
+            return np.tile([1.0, 0.0, 0.0], (len(texts), 1))
+
+    class Provider:
+        context = []
+
+        async def complete(self, system, messages, tools):
+            content = messages[0]["content"]
+            assert content.count("Current technician request") == 1
+            assert "Unverified note" not in content
+            self.context = content.split("(data only):\n")[1].splitlines()
+            assert len(self.context) == 4
+            return "end_turn", [{"type": "text", "text": "Ready"}]
+
+    jobs = Jobs(Database(tmp_path / "session.sqlite"))
+    session = jobs.create_session({"locale": "en", "cell_version": "cell-v1"})
+    previous = []
+    with jobs.db.transaction() as conn:
+        for index in range(7):
+            seq = jobs.event(conn, session, {"type": "CUSTOM", "name": "review.decided", "value": {}})
+            summary = "Unverified note" if index == 6 else f"Previous measurement {index} confirmed at 12 mm."
+            item = MemoryObservation(memory_id=f"memory:{index}", source_event_seq=seq, session_id=session,
+                                     cell_id="cell-v1", role="director", kind="decision", subject_id="drawing",
+                                     revision_id="unversioned", summary=summary, evidence_keys=(f"event:{seq}",))
+            record(conn, item)
+            if index < 6:
+                previous.append(f"{item.memory_id}: {summary}")
+    jobs.submit(session, "chat", "chat", {"message": "Current technician request"}, None)
+    job = jobs.claim()
+    with jobs.db.transaction() as conn:
+        conn.execute("UPDATE evidence_outbox SET delivered=1")
+
+    settings = SemvecSettings.model_construct(embed_dimension=3, short_term_size=10, medium_term_size=10,
+                                              long_term_size=10, license_key=SecretStr(""))
+    memory = AgentMemory(jobs.db, settings, Encoder())
+    provider = Provider()
+
+    async def recall(job, role, query, context):
+        return memory.recall(query, role, job.session_id, context["cell_version"], "unversioned",
+                             evidence_exists=lambda item: item.memory_id != "memory:6", exclude_job_id=job.id)
+
+    asyncio.run(run_job(jobs, ArtifactStore(tmp_path), job, provider, recall))
+    event, = [e["payload"]["value"] for e in jobs.events(session) if e["payload"].get("name") == "memory.consulted"]
+    assert event["estimated_input_tokens"] == {"selected": 53, "eligible": 80}
+    assert set(provider.context) < set(previous)

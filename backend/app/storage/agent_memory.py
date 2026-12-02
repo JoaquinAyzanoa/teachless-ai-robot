@@ -5,7 +5,7 @@ import json
 import numpy as np
 from semvec import SemvecConfig, SemvecState
 
-from backend.app.domain.memory import MemoryObservation
+from backend.app.domain.memory import MemoryObservation, MemoryRecall
 from backend.app.infra.settings import SemvecSettings
 from backend.app.storage.db import Database
 from backend.app.storage.jobs import encode
@@ -60,7 +60,8 @@ class AgentMemory:
         self._partitions[scope] = ids, state
         return state
 
-    def recall(self, query, role, session_id, cell_id, revision_id, *, limit=4, evidence_exists):
+    def recall(self, query, role, session_id, cell_id, revision_id, *, limit=4, evidence_exists,
+               exclude_job_id=None) -> MemoryRecall:
         with self.db.connect() as conn:
             rows = conn.execute(
                 """SELECT m.* FROM memory_observations m
@@ -68,8 +69,9 @@ class AgentMemory:
                    WHERE m.cell_id=? AND m.role=? AND o.delivered=1
                      AND m.index_state!='superseded'
                      AND (m.scope='cell' OR (m.session_id=? AND m.revision_id=?))
+                     AND m.source_event_seq NOT IN (SELECT seq FROM events WHERE job_id=?)
                    ORDER BY m.source_event_seq, m.memory_id""",
-                (cell_id, role, session_id, revision_id),
+                (cell_id, role, session_id, revision_id, exclude_job_id),
             ).fetchall()
         features = {}
         for row in rows:
@@ -80,11 +82,11 @@ class AgentMemory:
             if memory.kind not in ("holdout", "rejected") and evidence_exists(memory):
                 features[memory.memory_id] = memory
         if not features:
-            return []
+            return MemoryRecall()
         query_vector = np.asarray(self.encoder.encode([query])[0], dtype=np.float32)
         length = np.linalg.norm(query_vector)
         if not length:
-            return []
+            return MemoryRecall(eligible=tuple(features.values()))
         scores = {}
         for scope in ("session", "cell"):
             selected = [o for o in features.values() if o.scope == scope]
@@ -96,7 +98,8 @@ class AgentMemory:
                 denominator = np.linalg.norm(item.embedding) * length
                 if denominator:
                     scores[key] = float(np.dot(item.embedding, query_vector) / denominator)
-        return [features[key] for key in sorted(scores, key=scores.get, reverse=True)[:limit]]
+        selected = tuple(features[key] for key in sorted(scores, key=scores.get, reverse=True)[:limit])
+        return MemoryRecall(selected, tuple(features.values()))
 
 
 def live_recall(db: Database, settings: SemvecSettings, bolt_uri: str):
@@ -108,16 +111,19 @@ def live_recall(db: Database, settings: SemvecSettings, bolt_uri: str):
     def retrieve(job, role, query, context):
         nonlocal encoder_adapter
         cell_id = context["cell_version"]
+        revision_id = job.source_revision or "unversioned"
         with db.connect() as conn:
             ready = conn.execute(
                 """SELECT 1 FROM memory_observations m JOIN evidence_outbox o
                    ON m.memory_id=o.projection_key
                    WHERE m.cell_id=? AND m.role=? AND o.delivered=1
-                   AND (m.scope='cell' OR m.session_id=?) LIMIT 1""",
-                (cell_id, role, job.session_id),
+                   AND m.index_state!='superseded'
+                   AND (m.scope='cell' OR (m.session_id=? AND m.revision_id=?))
+                   AND m.source_event_seq NOT IN (SELECT seq FROM events WHERE job_id=?) LIMIT 1""",
+                (cell_id, role, job.session_id, revision_id, job.id),
             ).fetchone()
         if not ready:
-            return []
+            return MemoryRecall()
         from neo4j import GraphDatabase
 
         with GraphDatabase.driver(bolt_uri, auth=None, connection_timeout=2) as driver:
@@ -136,17 +142,17 @@ def live_recall(db: Database, settings: SemvecSettings, bolt_uri: str):
                                                   local_files_only=True)
                     encoder_adapter = AgentMemory(db, settings, encoder)
                 return encoder_adapter.recall(
-                    query, role, job.session_id, cell_id, job.source_revision or "unversioned",
-                    evidence_exists=exists,
+                    query, role, job.session_id, cell_id, revision_id,
+                    evidence_exists=exists, exclude_job_id=job.id,
                 )
 
     async def recall(job, role, query, context):
         if "cell_version" not in context:
-            return []
+            return MemoryRecall()
         try:
             return await asyncio.to_thread(retrieve, job, role, query, context)
         except Exception:
-            return []
+            return MemoryRecall()
 
     return recall
 
