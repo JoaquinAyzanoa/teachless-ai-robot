@@ -303,9 +303,10 @@ def draw_cut_line(group, face, index, screen, lo, hi):
     a = screen((x, hi[1]))
     b = screen((x, lo[1]))
     label = section_letter(index)
-    line(group, (cx, a[1] - 13), (cx, b[1] + 13),
+    cut_end_offset = 28
+    line(group, (cx, a[1] - cut_end_offset), (cx, b[1] + cut_end_offset),
          stroke=DIMENSION, stroke_width=.7, stroke_dasharray="12 3 2 3")
-    for endpoint, offset in ((a, -13), (b, 13)):
+    for endpoint, offset in ((a, -cut_end_offset), (b, cut_end_offset)):
         tip = (cx + (14 if face["axis"][2] > 0 else -14), endpoint[1] + offset)
         line(group, (cx, tip[1]), tip, stroke=DIMENSION, stroke_width=.85)
         arrow(group, tip, (1 if face["axis"][2] > 0 else -1, 0))
