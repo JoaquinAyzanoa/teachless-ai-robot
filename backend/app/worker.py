@@ -2,7 +2,10 @@
 
 import asyncio
 import fcntl
+import json
 
+from backend.app.agents.anthropic_client import AnthropicProvider, ProviderUnavailable
+from backend.app.agents.director.agent import reply
 from backend.app.infra.settings import ClaudeSettings, SemvecSettings, ServiceSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
@@ -10,7 +13,27 @@ from backend.app.storage.jobs import Job, Jobs
 from backend.app.workflows.publish import Publication, publish
 
 
-async def run_job(jobs: Jobs, store: ArtifactStore, job: Job) -> Publication:
+async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "chat":
+        if provider is None:
+            raise RuntimeError("Claude provider is unavailable")
+        with jobs.db.connect() as conn:
+            session = jobs.session_row(conn, job.session_id)
+        context = json.loads(session["context_json"])
+        message = job.payload["message"]
+        memories = await memory(job, "director", message, context) if memory else []
+        if memories:
+            jobs.progress(job, {"type": "CUSTOM", "name": "memory.consulted", "value": {
+                "role": "director", "memory_ids": [item.memory_id for item in memories],
+            }})
+        answer = await reply(
+            provider, message, context.get("locale"),
+            context=[f"{item.memory_id}: {item.summary}" for item in memories],
+            audit=lambda event: jobs.progress(job, event),
+        )
+        return Publication(detail=answer.text, events=(
+            {"type": "CUSTOM", "name": "chat.reply", "value": {"text": answer.text}},
+        ))
     if job.operation != "status_probe":
         raise ValueError(f"Unknown operation: {job.operation}")
     jobs.progress(job, {"type": "CUSTOM", "name": "job.progress",
@@ -19,7 +42,7 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job) -> Publication:
     return Publication(detail="Worker available")
 
 
-async def work(jobs: Jobs, store: ArtifactStore) -> None:
+async def work(jobs: Jobs, store: ArtifactStore, provider=None, memory=None) -> None:
     jobs.recover()
     heartbeat = store.root / "worker-heartbeat"
     while True:
@@ -28,7 +51,7 @@ async def work(jobs: Jobs, store: ArtifactStore) -> None:
         if job is None:
             await asyncio.sleep(.2)
             continue
-        task = asyncio.create_task(run_job(jobs, store, job))
+        task = asyncio.create_task(run_job(jobs, store, job, provider, memory))
         try:
             while not task.done():
                 await asyncio.wait((task,), timeout=.2)
@@ -42,19 +65,33 @@ async def work(jobs: Jobs, store: ArtifactStore) -> None:
                 task.cancel()
                 raise
             publish(jobs, job, None)
-        except Exception as error:
+        except (ValueError, KeyError, ProviderUnavailable) as error:
             publish(jobs, job, None, error=str(error))
+        except Exception:
+            publish(jobs, job, None, error="The worker could not complete this operation")
 
 
 def main() -> None:
     service = ServiceSettings()
-    ClaudeSettings()
-    SemvecSettings()
+    claude = ClaudeSettings()
+    semvec = SemvecSettings()
     service.data_dir.mkdir(parents=True, exist_ok=True)
     with (service.data_dir / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         jobs = Jobs(Database(service.data_dir / "session.sqlite"))
-        asyncio.run(work(jobs, ArtifactStore(service.data_dir)))
+        async def run() -> None:
+            from backend.app.storage.agent_memory import live_recall
+
+            provider = AnthropicProvider(claude)
+            try:
+                await work(
+                    jobs, ArtifactStore(service.data_dir), provider,
+                    live_recall(jobs.db, semvec, service.bolt_uri),
+                )
+            finally:
+                await provider.close()
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

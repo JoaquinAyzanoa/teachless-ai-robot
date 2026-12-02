@@ -11,6 +11,7 @@ class Publication:
     review_kind: str | None = None
     detail: str = ""
     evidence: tuple[tuple[str, dict], ...] = ()
+    events: tuple[dict, ...] = ()
 
 
 def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> str:
@@ -27,6 +28,8 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             state = "failed"
         else:
             state = "completed"
+            for event in result.events:
+                jobs.event(conn, job.session_id, event, job.id, job.attempt)
             for artifact in result.artifacts:
                 jobs.insert_artifact(conn, job.session_id, artifact)
             for key, payload in result.evidence:

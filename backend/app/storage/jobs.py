@@ -73,6 +73,14 @@ class Jobs:
                 (job_id, session_id, command_id, request_hash, operation, encode(payload), revision),
             )
             self.event(conn, session_id, {"type": "CUSTOM", "name": "job.queued", "value": {}}, job_id)
+            if operation == "chat" and isinstance(payload.get("message"), str) and payload["message"].strip():
+                from backend.app.storage.agent_memory import remember_event
+
+                seq = self.event(conn, session_id, {
+                    "type": "CUSTOM", "name": "chat.message", "value": {"text": payload["message"]},
+                }, job_id)
+                remember_event(conn, session, seq, role="director", kind="request",
+                               subject_id="chat", summary=payload["message"])
             return job_id
 
     def claim(self) -> Job | None:
@@ -145,7 +153,8 @@ class Jobs:
 
     def decide(self, session_id, review_id, revision, decision, comment) -> str | None:
         with self.db.transaction() as conn:
-            active = self.session_row(conn, session_id)["active_revision"]
+            session = self.session_row(conn, session_id)
+            active = session["active_revision"]
             row = conn.execute("SELECT * FROM reviews WHERE session_id=? AND id=?",
                                (session_id, review_id)).fetchone()
             if row is None:
@@ -161,9 +170,17 @@ class Jobs:
             conn.execute("UPDATE reviews SET decision=?,comment=? WHERE id=?",
                          (decision, comment, review_id))
             conn.execute("UPDATE sessions SET active_revision=? WHERE id=?", (updated, session_id))
-            self.event(conn, session_id, {"type": "CUSTOM", "name": "review.decided", "value": {
+            seq = self.event(conn, session_id, {"type": "CUSTOM", "name": "review.decided", "value": {
                 "review_id": review_id, "revision_id": revision, "decision": decision,
+                "comment": comment,
             }})
+            from backend.app.storage.agent_memory import remember_event
+
+            remember_event(
+                conn, session, seq, role="director", kind="decision",
+                subject_id=review_id, revision=revision,
+                summary=f"Technician chose {decision} for {row['kind']} {revision}. {comment or ''}",
+            )
             return updated
 
     def events(self, session_id, after=0, limit=100):
