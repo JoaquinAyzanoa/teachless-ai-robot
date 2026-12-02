@@ -22,7 +22,7 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             return row["state"]
         if row["cancel_requested"]:
             state = "cancelled"
-        elif session["active_revision"] != job.source_revision:
+        elif job.operation != "preview_step" and session["active_revision"] != job.source_revision:
             state = "superseded"
         elif result is None:
             state = "failed"

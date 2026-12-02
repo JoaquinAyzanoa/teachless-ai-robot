@@ -54,6 +54,9 @@ def upload(session_id: str, file: UploadFile):
             value = {"artifact_id": artifact.id, "kind": kind, "filename": filename,
                      "revision_id": artifact.revision}
             jobs.event(conn, session_id, {"type": "CUSTOM", "name": "artifact.uploaded", "value": value})
+        if kind == "step":
+            jobs.submit(session_id, f"preview:{artifact.id}", "preview_step",
+                        {"artifact_id": artifact.id}, None)
         return value
     except KeyError as error:
         raise HTTPException(404, "Session not found") from error

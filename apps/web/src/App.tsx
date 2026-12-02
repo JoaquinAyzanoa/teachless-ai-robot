@@ -81,7 +81,7 @@ export function App() {
     {error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
       <ChatPanel copy={copy} session={session} events={state.events} revision={revision} attachment={attachment} />
-      <Workspace copy={copy} session={session} attachment={attachment} />
+      <Workspace copy={copy} session={session} attachment={attachment} events={state.events} />
     </main> : <main className="entry panel">
       <h2>{copy.intro}</h2>
       <p role="status">{robots.length ? copy.ready : copy.connect}</p>

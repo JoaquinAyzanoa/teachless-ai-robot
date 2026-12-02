@@ -13,7 +13,8 @@ test("select a program, upload, cancel an active job and resume the session", as
     data: { command_id: "e2e-probe", kind: "status_probe", payload: { seconds: 15 }, revision_id: null },
   });
   expect(reply.status()).toBe(202);
-  await page.getByRole("button", { name: "Cancel job" }).click();
+  const { job_id: jobId } = await reply.json();
+  await page.locator(`[data-job-id="${jobId}"]`).getByRole("button", { name: "Cancel job" }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
   await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/commands") && response.status() === 202),

@@ -11,6 +11,9 @@ export const text = {
     pending: "Awaiting review", operation: "Operation", working: "Working", complete: "Completed",
     cancelled: "Cancelled", failure: "Operation failed", uploadError: "Could not upload the attachment",
     actionError: "Could not complete the action", status: "Job status",
+    modelView: "3D part", resetView: "Reset view", viewerError: "The 3D viewer is unavailable",
+    preparingMesh: "Preparing the 3D preview…", original: "Original", face: "Face",
+    stepError: "The STEP preview could not be opened. Check the job details in the conversation.",
   },
   de: {
     title: "Robotervarianten", intro: "Roboter und Programm auswählen", arm: "Roboterarm", program: "Programm",
@@ -22,6 +25,9 @@ export const text = {
     pending: "Prüfung ausstehend", operation: "Vorgang", working: "In Bearbeitung", complete: "Abgeschlossen",
     cancelled: "Abgebrochen", failure: "Vorgang fehlgeschlagen", uploadError: "Anhang konnte nicht hochgeladen werden",
     actionError: "Die Aktion konnte nicht ausgeführt werden", status: "Auftragsstatus",
+    modelView: "3D-Bauteil", resetView: "Ansicht zurücksetzen", viewerError: "Die 3D-Ansicht ist nicht verfügbar",
+    preparingMesh: "3D-Vorschau wird vorbereitet…", original: "Original", face: "Fläche",
+    stepError: "Die STEP-Vorschau konnte nicht geöffnet werden. Prüfen Sie die Auftragsdetails im Chat.",
   },
 } satisfies Record<Locale, Record<string, string>>;
 

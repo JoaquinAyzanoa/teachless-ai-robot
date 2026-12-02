@@ -92,10 +92,12 @@ export function ChatPanel({ copy, session, events, revision, attachment }: {
           await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
             decision, comment: comment || null }, review.revision_id);
         }} />)}
-      {[...jobs].map(([jobId, event]) => <div className="job" key={jobId}>
+      {[...jobs].map(([jobId, event]) => <div className="job" data-job-id={jobId} key={jobId}>
         {event.type === "RUN_STARTED" && <><span>{copy.working}</span><button onClick={() => void invoke("cancel", { job_id: jobId })}>{copy.cancel}</button></>}
         {event.type === "RUN_FINISHED" && <span>{copy.complete}</span>}
         {event.type === "RUN_ERROR" && <><span>{(event as BaseEvent & { code?: string }).code === "cancelled" ? copy.cancelled : copy.failure}</span>
+          {(event as BaseEvent & { code?: string }).code !== "cancelled" &&
+            <span>{(event as BaseEvent & { message?: string }).message}</span>}
           {(event as BaseEvent & { code?: string }).code === "failed" && <button onClick={() => void invoke("retry", { job_id: jobId })}>{copy.retry}</button>}</>}
       </div>)}
     </div>
