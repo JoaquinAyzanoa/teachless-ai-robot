@@ -37,7 +37,8 @@ def calculation(key, data):
         batch_key = f"batch:{session_id}:{correction['batch_id']}"
         nodes.extend([
             (correction_key, "Decision", {
-                "label": "Transfer correction approved", "reason": correction.get("reason"),
+                "label": "Updated cell selected" if correction.get("decision") == "revalidate" else "Transfer correction approved",
+                "reason": correction.get("reason"),
                 "value_mm": correction.get("transfer_height_mm"), "revision": revision,
             }),
             (batch_key, "SimulationBatch", {

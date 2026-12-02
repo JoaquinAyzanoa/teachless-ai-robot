@@ -4,7 +4,8 @@ import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings, unattendedDrawings } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
-import { OriginalPlayback, ScenarioGrid, type Batch, type Result } from "../simulation/ScenarioGrid";
+import { OriginalPlayback, ScenarioGrid } from "../simulation/ScenarioGrid";
+import type { Result, validationHistory } from "../simulation/validation";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
@@ -24,10 +25,13 @@ function latestJobEvent(events: SessionEvent[], operation: string, artifactId: s
     ["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type))?.event ?? queued?.event : undefined;
 }
 
-export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence }: {
+export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence,
+  validation, cellVersion, selectedBatch, inspectSimulation }: {
   copy: Copy; locale: Locale; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
   evidence: EvidenceTarget | null; closeEvidence: () => void;
   onDimension: (drawing: Drawing, dimension: Dimension) => void;
+  validation: ReturnType<typeof validationHistory>; cellVersion?: string; selectedBatch?: string;
+  inspectSimulation: (id?: string) => void;
 }) {
   const originalMeshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
@@ -118,8 +122,11 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   }, [automaticDrawingId]);
   const program = [...attachmentEvents].reverse().map(({ event }) => custom(event, "candidate.ready"))
     .find((value) => value?.geometry_revision && value.geometry_revision === revision);
-  const batch = [...events].reverse().map(({ event }) => custom(event, "simulation.completed"))
-    .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
+  const currentRun = [...validation.runs].reverse().find(({ batch }) => batch.program_revision === program?.revision_id);
+  const run = selectedBatch ? validation.byId.get(selectedBatch) : currentRun;
+  const isCurrentRun = run !== undefined && run === currentRun;
+  const oldLayout = !!(cellVersion && run?.batch.cell_version && run.batch.cell_version !== cellVersion);
+  const scenariosVisible = !!selectedBatch || (showScenarios && !!program);
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
   const canPlayOriginal = showAdvanced && (step || (originalDrawing && approvedDrawings.has(originalDrawing.revision_id)));
@@ -144,10 +151,13 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
     <header className="workspace-header">
       <h2>{copy.workspace}</h2>
       <div className="actions workspace-actions">
-        {program && <button aria-pressed={showScenarios} onClick={() => setShowScenarios(!showScenarios)}>
-          {showScenarios ? copy.showSource : copy.scenarios}
+        {(program || scenariosVisible) && <button aria-pressed={scenariosVisible} onClick={() => {
+          inspectSimulation();
+          setShowScenarios(!scenariosVisible);
+        }}>
+          {scenariosVisible ? copy.showSource : copy.scenarios}
         </button>}
-        {attachment && !evidence && !(showScenarios && program) && <>
+        {attachment && !evidence && !scenariosVisible && <>
           {canPlayOriginal && <button onClick={() => void toggleOriginal()}>
             {playingOriginal ? copy.showSource : copy.playOriginal}
           </button>}
@@ -175,8 +185,24 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
       <Suspense fallback={<p>{copy.evidencePending}</p>}>
         <PointGraph key={JSON.stringify(evidence)} session={session} target={evidence} copy={copy} />
       </Suspense>
-    </div> : showScenarios && program ? <ScenarioGrid key={batch?.batch_id ?? program.revision_id}
-      copy={copy} session={session} batch={batch} progress={simulationProgress} />
+    </div> : scenariosVisible ? <div className="simulation-grid">
+      {validation.runs.length > 1 && <label className="simulation-run-selector">{copy.validationRun}
+        <select aria-label={copy.validationRun} value={selectedBatch ?? ""} onChange={(event) => {
+          setShowScenarios(true);
+          inspectSimulation(event.target.value || undefined);
+        }}>
+          <option value="">{copy.currentRun}{currentRun && ` · ${currentRun.number}`}</option>
+          {validation.runs.map(({ number, batch }) => <option key={batch.batch_id} value={batch.batch_id}>
+            {copy.validationRun} {number}
+          </option>)}
+        </select>
+      </label>}
+      <ScenarioGrid key={run?.batch.batch_id ?? program?.revision_id} copy={copy} locale={locale} session={session}
+        run={run} progress={simulationProgress} historical={!!run && !isCurrentRun}
+        canRevalidate={isCurrentRun && oldLayout} canCorrect={isCurrentRun && !oldLayout}
+        onRerun={() => { setShowScenarios(true); inspectSimulation(); }}
+        decision={run && validation.latestDecision.get(run.batch.batch_id)} events={events} />
+    </div>
       : attachment ? <div className="artifact">
       <div className="artifact-header">
         <span>{variant && (variantOpen || drawingOpen) ? copy.variant : copy.original}</span>

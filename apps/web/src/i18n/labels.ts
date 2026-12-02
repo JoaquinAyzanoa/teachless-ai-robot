@@ -47,9 +47,11 @@ const simulationReasons: Record<string, keyof Copy> = {
   collision: "collision", "insufficient clearance": "clearance",
   "sampling budget exhausted": "samplingLimit", "support contact missing": "supportMissing",
   "grasp contact missing": "graspMissing",
+  "point outside cell workspace": "workspaceLimit", "joint limit exceeded": "jointLimit",
 };
 
 export function simulationReason(reason: string, copy: Copy) {
+  if (reason.startsWith("No clearance-checked path")) return copy.noClearPath;
   return copy[simulationReasons[reason] ?? "simulationIssue"];
 }
 
@@ -90,9 +92,12 @@ export function displayExplanation(value: string) {
 
 export function componentLabel(id: string, copy: Copy) {
   const values: Record<string, keyof Copy> = {
-    table: "workTable", tray: "tray", fixture_left: "fixture", fixture_right: "fixture",
-    back_guard: "guard", part: "part", piece: "part",
+    table: "workTable", tray: "pickupTray", receiving_tray: "receivingTray",
+    fixture_left: "supportPost", fixture_right: "supportPost", "robot/forearm_link": "forearm",
+    back_guard: "guard", part: "part", piece: "part", piece_body: "part",
   };
+  if (id.startsWith("robot/gripper/")) return copy.gripper;
+  if (id.startsWith("robot/wrist_")) return copy.robotWrist;
   return values[id] ? copy[values[id]] : undefined;
 }
 

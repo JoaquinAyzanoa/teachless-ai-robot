@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from backend.app.domain.program import Action
 from backend.app.tools.cell import frames, profile, reference_program, robot_policy
 from backend.app.tools.robotics.clearance import Clearance
-from backend.app.tools.robotics.frames import seat_targets, transform_points
+from backend.app.tools.robotics.frames import placement_pose, seat_targets, transform_points
 from backend.app.tools.robotics.gripper import close_until_contact, contacts_reached, joint_indices, set_aperture
 from backend.app.tools.robotics.joint_path import interpolate, path_between
 from backend.app.tools.robotics.motion_checks import MotionChecks
@@ -33,10 +33,11 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
     along_tool_axis = bool(program.transfer_height_mm or (
         reference and scenario.orientation in {"left", "right"}
     ))
-    relative = frames()[scenario.pose.parent].compose(scenario.pose)
+    cell_frames = frames(program.cell_version)
+    relative = cell_frames[scenario.pose.parent].compose(scenario.pose)
     piece_xyz, piece_rot = np.asarray(relative.xyz_mm), relative.rotation
-    targets = transform_points(program, scenario, model, grasp=grasp)
-    seat = frames()["seat"]
+    targets = transform_points(program, scenario, model, cell_frames=cell_frames, grasp=grasp)
+    seat = placement_pose(program, relative, cell_frames)
     attach_offset = None
     attach_rotation = None
     result = Trajectory(scenario.scenario_id)

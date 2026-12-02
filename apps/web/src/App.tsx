@@ -1,10 +1,11 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { ApiError, command, post, request, type Locale, type ProgramSelection, type Robot, type Snapshot } from "./api/session";
 import type { EvidenceTarget } from "./evidence/PointGraph";
 import type { Dimension, Drawing } from "./drawing/DrawingView";
 import { ChatPanel } from "./components/ChatPanel";
 import { Workspace } from "./components/Workspace";
 import { text } from "./i18n/text";
+import { validationHistory } from "./simulation/validation";
 import { custom, initialState, latestAttachment, sessionReducer } from "./state/sessionReducer";
 
 type SelectionUpdate = { selection: ProgramSelection; seq: number };
@@ -12,6 +13,7 @@ type SelectionUpdate = { selection: ProgramSelection; seq: number };
 export function App() {
   const [locale, setLocale] = useState<Locale>("en");
   const [robots, setRobots] = useState<Robot[]>([]);
+  const [cellVersion, setCellVersion] = useState<string>();
   const [session, setSession] = useState<string | null>(null);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [savingSelection, setSavingSelection] = useState<ProgramSelection | null>(null);
@@ -19,9 +21,11 @@ export function App() {
   const [error, setError] = useState(false);
   const [sketchFocus, setSketchFocus] = useState<string | null>(null);
   const [evidence, setEvidence] = useState<{ target: EvidenceTarget; attachmentId?: string } | null>(null);
+  const [simulation, setSimulation] = useState<{ id: string; attachmentId?: string }>();
   const [dimension, setDimension] = useState<{ dimension: Dimension; drawing: Drawing; attachmentId?: string } | null>(null);
   const [state, dispatch] = useReducer(sessionReducer, initialState);
   const copy = text[locale];
+  const validation = useMemo(() => validationHistory(state.events), [state.events]);
 
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   useEffect(() => {
@@ -29,7 +33,7 @@ export function App() {
     let stream: EventSource | undefined;
 
     async function connect() {
-      const { robots } = await request<{ robots: Robot[] }>("/catalog");
+      const { robots, cell_version } = await request<{ robots: Robot[]; cell_version: string }>("/catalog");
       if (!active) return;
 
       const id = sessionStorage.getItem("teachless-session");
@@ -58,6 +62,7 @@ export function App() {
 
       if (!active) return;
       setRobots(robots);
+      setCellVersion(cell_version);
       setSession(snapshot.session_id);
       dispatch({ snapshot });
       setLocale(snapshot.context.locale);
@@ -102,6 +107,10 @@ export function App() {
     if (updated) latestSelection = updated as ProgramSelection;
   }
   const attachment = latestAttachment(state.events);
+  function inspectSimulation(id?: string) {
+    setSimulation(id ? { id, attachmentId: attachment?.artifact_id } : undefined);
+    if (id) setEvidence(null);
+  }
   const selection = savingSelection ?? (savedSelection && savedSelection.seq > state.lastSeq
     ? savedSelection.selection : latestSelection);
   const sequences = robots.find((item) => item.id === selection?.robot_id)?.programs ?? [];
@@ -138,9 +147,12 @@ export function App() {
     {context && error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
       <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus}
+        validation={validation} inspectSimulation={inspectSimulation}
         onEvidence={(target) => setEvidence({ target, attachmentId: attachment?.artifact_id })}
         selected={dimension?.drawing.revision_id === revision && dimension?.attachmentId === attachment?.artifact_id ? dimension : null} />
       <Workspace key={attachment?.artifact_id ?? "empty"} copy={copy} locale={locale} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
+        validation={validation} cellVersion={cellVersion} selectedBatch={simulation?.attachmentId === attachment?.artifact_id ? simulation?.id : undefined}
+        inspectSimulation={inspectSimulation}
         evidence={evidence?.attachmentId === attachment?.artifact_id ? evidence?.target ?? null : null} closeEvidence={() => setEvidence(null)}
         onDimension={(drawing, dimension) => setDimension({ drawing, dimension, attachmentId: attachment?.artifact_id })} />
     </main> : <main className="startup">

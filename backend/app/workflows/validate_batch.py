@@ -8,7 +8,7 @@ from pydantic import Field
 
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
-from backend.app.tools.cell import scenarios
+from backend.app.tools.cell import CURRENT_CELL_VERSION, scenarios
 from backend.app.tools.geometry import approved_variant_mesh
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario, trace_digest
@@ -18,7 +18,7 @@ from backend.app.workflows.publish import Publication
 
 class SimulationCorrection(Contract):
     artifact_id: Identifier
-    decision: Literal["accept", "comment"]
+    decision: Literal["accept", "reject", "comment", "revalidate"]
     comment: str = Field(default="", max_length=4000)
 
 
@@ -40,7 +40,7 @@ async def validate_batch(jobs, store, job):
     batch_id = uuid4().hex
     directory = store.attempt_dir(job.id, job.attempt)
     cancelled = Event()
-    model = model_for(program.part_size_mm)
+    model = model_for(program.part_size_mm, cell_version=program.cell_version)
     mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
     files, rows = [], []
     try:
@@ -66,15 +66,19 @@ async def validate_batch(jobs, store, job):
     except asyncio.CancelledError:
         cancelled.set()
         raise
-    failures = [r for r in rows if r["status"] != "passed"]
+    transfer_failed = any(
+        row["status"] != "passed" and (row["diagnostic"] or {}).get("step") == "transfer"
+        for row in rows
+    )
     correction = None
-    if failures and any((row.get("diagnostic") or {}).get("reason") != "no compatible grasp" for row in failures) and (program.transfer_height_mm is None or program.transfer_height_mm < 350):
-        height = 250 if program.transfer_height_mm is None else program.transfer_height_mm + 50
+    if transfer_failed and (program.transfer_height_mm is None or program.transfer_height_mm < 350):
+        height = 250 if program.transfer_height_mm is None else min(350, program.transfer_height_mm + 50)
         correction = {"transfer_height_mm": height,
                       "reason": "Raise the carried part before turning and retract along the tool axis."}
     report = {
         "batch_id": batch_id, "program_revision": program.revision, "program_id": program_id,
-        "cell_version": program.cell_version, "cell_digest": cell_digest(),
+        "cell_version": program.cell_version, "cell_digest": cell_digest(program.cell_version),
+        "transfer_height_mm": program.transfer_height_mm,
         "geometry_revision": program.geometry_revision,
         "profile_id": program.profile_id, "scenario_ids": [s.scenario_id for s in scenarios()],
         "results": rows, "proposal": correction,
@@ -94,8 +98,12 @@ def apply_correction(jobs, store, job):
         raise ValueError("Expected a simulation batch")
     old = json.loads(store.path(artifact["path"]).read_bytes())
     program = load_program(jobs, store, job.session_id, old["program_id"])
-    if program.geometry_revision != job.source_revision or not old["proposal"]:
+    proposal = old.get("proposal")
+    revalidate = action.decision == "revalidate"
+    if program.geometry_revision != job.source_revision or (not revalidate and not proposal):
         raise ValueError("There is no correction for this geometry and batch")
+    if revalidate and program.cell_version == CURRENT_CELL_VERSION:
+        raise ValueError("This candidate already uses the current cell")
     with jobs.db.connect() as conn:
         latest = conn.execute(
             """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
@@ -116,13 +124,17 @@ def apply_correction(jobs, store, job):
 
     decision = {"type": "CUSTOM", "name": "simulation.correction", "value": {
         "batch_id": old["batch_id"], "decision": action.decision, "comment": action.comment,
+        "transfer_height_mm": proposal.get("transfer_height_mm") if proposal and not revalidate else None,
     }}
-    if action.decision == "comment":
-        if not action.comment.strip():
-            raise ValueError("Enter a correction comment")
+    if action.decision == "comment" and not action.comment.strip():
+        raise ValueError("Enter a correction comment")
+    if action.decision in {"comment", "reject"}:
         return Publication(events=(decision,))
+    placement = {"cell_version": CURRENT_CELL_VERSION} if revalidate else {
+        "transfer_height_mm": proposal["transfer_height_mm"],
+    }
     revised = program.model_copy(update={
-        "revision": f"candidate-{uuid4().hex}", "transfer_height_mm": old["proposal"]["transfer_height_mm"],
+        "revision": f"candidate-{uuid4().hex}", **placement,
     })
     path = store.attempt_dir(job.id, job.attempt) / "corrected-program.json"
     path.write_text(revised.model_dump_json())
@@ -135,7 +147,8 @@ def apply_correction(jobs, store, job):
         point = calculation["point"]["point_id"]
         if point in {"seat_approach", "seat", "safe"}:
             calculation["correction"] = {
-                **decision["value"], **old["proposal"], "artifact_id": artifact["id"],
+                **decision["value"], **({"reason": "Validated with the receiving tray layout"} if revalidate else proposal),
+                "artifact_id": artifact["id"],
             }
         evidence.append((f"calculation:{job.session_id}:{revised.revision}:{point}", calculation))
     return Publication((file,), evidence=tuple(evidence), events=(

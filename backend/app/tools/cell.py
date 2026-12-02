@@ -10,6 +10,15 @@ from backend.app.domain.geometry import Contract, Identifier, Pose
 from backend.app.infra.settings import ROOT
 
 FIXTURE_DIR = ROOT / "fixtures/cell/v1"
+CURRENT_CELL_VERSION = "cell-v2"
+
+
+def cell_layout(cell_version: str) -> Path:
+    if cell_version == "cell-v1":
+        return FIXTURE_DIR
+    if cell_version == CURRENT_CELL_VERSION:
+        return FIXTURE_DIR.with_name("v2")
+    raise ValueError(f"Unsupported cell version {cell_version}")
 
 
 class ProgramChoice(Contract):
@@ -117,8 +126,8 @@ def scenarios() -> tuple[Scenario, ...]:
     return values
 
 
-def frames() -> dict[str, Pose]:
-    values = TypeAdapter(list[Pose]).validate_json((FIXTURE_DIR / "frames.json").read_bytes())
+def frames(cell_version=CURRENT_CELL_VERSION) -> dict[str, Pose]:
+    values = TypeAdapter(list[Pose]).validate_json((cell_layout(cell_version) / "frames.json").read_bytes())
     result = {value.child: value for value in values}
     if set(result) != {"tray-A", "tray-B", "base", "seat"} or len(result) != len(values):
         raise ValueError("Reference frames are incomplete or duplicated")
@@ -139,10 +148,10 @@ def reference_program():
     return json.loads((FIXTURE_DIR / "program.json").read_text())
 
 
-def load_scene(vendor: Path = ROOT / "data/menagerie"):
+def load_scene(vendor: Path = ROOT / "data/menagerie", *, cell_version=CURRENT_CELL_VERSION):
     import mujoco
 
-    cell = mujoco.MjSpec.from_file(str(FIXTURE_DIR / "scene.xml"))
+    cell = mujoco.MjSpec.from_file(str(cell_layout(cell_version) / "scene.xml"))
     arm = mujoco.MjSpec.from_file(str(vendor / "universal_robots_ur5e/ur5e.xml"))
     tool = mujoco.MjSpec.from_file(str(vendor / "robotiq_2f85/2f85.xml"))
     arm.option.cone = cell.option.cone

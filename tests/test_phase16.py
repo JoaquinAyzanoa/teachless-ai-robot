@@ -5,6 +5,7 @@ from scipy.spatial.transform import Rotation
 from backend.app.domain.grasp import GraspPair
 from backend.app.infra.settings import ROOT
 from backend.app.tools.cell import frames, scenarios
+from backend.app.tools.robotics.frames import fit_support, placement_pose
 from backend.app.tools.robotics.interpreter import interpret
 from backend.app.tools.robotics.reach import arm_indices, home_configuration
 from backend.app.tools.robotics.scene import model_for
@@ -38,7 +39,10 @@ def test_reference_completes_grasp_place_and_return(prepared, scenario_id):
     assert len(offsets) > 2
     assert np.max(abs(np.asarray(offsets) - offsets[0])) < 1e-6
     seated = [step for step in trajectory.steps if step["mode"] == "seated"]
-    assert seated[-1]["piece_mm"] == pytest.approx(frames()["seat"].xyz_mm, abs=.5)
+    cell_frames = frames(prepared.cell_version)
+    pickup = cell_frames[scenario.pose.parent].compose(scenario.pose)
+    target = placement_pose(prepared, pickup, cell_frames)
+    assert seated[-1]["piece_mm"] == pytest.approx(target.xyz_mm, abs=.5)
     assert seated[0]["piece_mm"] == seated[-1]["piece_mm"]
     arm = arm_indices(model)
     assert np.asarray(trajectory.steps[-1]["qpos"])[arm] == pytest.approx(home_configuration(model)[arm])
@@ -108,17 +112,14 @@ def test_confirmed_own_piece_stays_near_the_work_area_between_home_and_pick(prep
         assert np.linalg.norm(np.diff(tcp, axis=0), axis=1).sum() < 1_500, phase
 
 
-def test_right_side_grasp_reports_fixture_interference_before_release(prepared):
-    from backend.app.tools.robotics.frames import fit_support
-    from backend.app.tools.robotics.grasp_binding import GraspPair
-
-    program = prepared.model_copy(update={"part_size_mm": (78, 40, 16)})
+def test_legacy_right_side_grasp_reports_post_interference_before_release(prepared):
+    program = prepared.model_copy(update={"part_size_mm": (78, 40, 16), "cell_version": "cell-v1"})
     scenario = fit_support(next(s for s in scenarios() if s.scenario_id == "A-right"), program.part_size_mm)
     selection = GraspPair(
         faces=("face-4", "face-2"), width_mm=16,
         contact_points_mm=((39, 10, 0), (39, 10, 16)),
     )
-    trajectory = interpret(program, model_for(program.part_size_mm), scenario, grasp=selection)
+    trajectory = interpret(program, model_for(program.part_size_mm, cell_version=program.cell_version), scenario, grasp=selection)
     assert trajectory.status == "failed"
     assert trajectory.diagnostic["step"] == "release"
     assert "fixture_left" in trajectory.diagnostic["geometries"]

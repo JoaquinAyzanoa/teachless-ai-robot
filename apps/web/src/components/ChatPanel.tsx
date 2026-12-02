@@ -10,6 +10,8 @@ import { ReleasePanel, type Release } from "../release/ReleasePanel";
 import { RuleReview, type RuleProposal } from "../rules/RuleReview";
 import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
+import { ValidationActivity, correctionMessage } from "../simulation/ValidationActivity";
+import type { validationHistory } from "../simulation/validation";
 import { ReviewCard, type Review } from "./ReviewCard";
 
 import { ChatActivity, TraceIcon } from "./ChatActivity";
@@ -25,12 +27,14 @@ function Message({ text, user, copy }: { text: string; user?: boolean; copy: Cop
   </article>;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence, locale }: {
+export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence, locale,
+  validation, inspectSimulation }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
   onSketchFocus: (field: string) => void;
   locale: Locale;
   onEvidence: (target: EvidenceTarget) => void;
   selected: { dimension: Dimension; drawing: Drawing } | null;
+  validation: ReturnType<typeof validationHistory>; inspectSimulation: (id: string) => void;
 }) {
   const dragDepth = useRef(0);
   const transcript = useRef<HTMLDivElement>(null);
@@ -180,11 +184,17 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     }}>
       <Message text={copy.welcome} copy={copy} />
       {events.map(({ seq, event }) => {
+        const run = validation.bySeq.get(seq);
+        if (run) return <ValidationActivity key={seq} run={run} copy={copy} locale={locale}
+          inspect={() => inspectSimulation(run.batch.batch_id)} />;
+        const decision = validation.decisions.get(seq);
+        if (decision) return <Message key={seq} text={correctionMessage(decision, copy)} user copy={copy} />;
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
         const activity = activities.get(seq);
         if (user || response || activity) return <Fragment key={seq}>
           {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />}
-          {activity && <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
+          {activity && !(activity.operation === "validate_batch" && activity.state === "completed" && activity.progress) &&
+            <ChatActivity activity={activity} copy={copy} locale={locale} session={session}
             invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />}
         </Fragment>;
         const requested = custom(event, "review.requested");

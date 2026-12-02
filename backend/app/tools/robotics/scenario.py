@@ -21,6 +21,8 @@ class IntervalClearance:
         self.model = model
         self.profile = profile()
         self.clearance = Clearance(model, self.profile.clearance_mm)
+        tray = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "receiving_tray")
+        self.destination_supports = ("receiving_tray",) if tray >= 0 else ("fixture_left", "fixture_right")
         self.motion = MotionChecks(model, robot_policy())
         self.last = None
         self.scratch = mujoco.MjData(model)
@@ -48,7 +50,7 @@ class IntervalClearance:
         if step["step"] == "close":
             return self.clearance.grasp_contact(data, step)
         if step["step"] in {"start", "release"}:
-            supports = ("tray",) if step["step"] == "start" else ("fixture_left", "fixture_right")
+            supports = ("tray",) if step["step"] == "start" else self.destination_supports
             return self.clearance.support_contact(data, step, supports)
         return None
 

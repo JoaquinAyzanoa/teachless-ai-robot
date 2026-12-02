@@ -28,9 +28,61 @@ test("failures show an X and the correction targets the current batch", async ({
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Scenario validation · 1/8")).toBeVisible();
   await expect(grid.getByRole("button", { name: /Tray A · Left side/ })).toContainText("×");
-  await expect(grid.getByText("Transfer part · Collision")).toBeVisible();
+  await expect(grid.getByText(/Transfer part · Collision · Part \/ Pickup tray/)).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({
     kind: "correct_simulation", revision_id: "v1", payload: { artifact_id: "batch-json", decision: "accept" },
   });
+});
+
+test("the conversation reconstructs each validation and decision, and opens an earlier batch", async ({ page }) => {
+  const failure = { reason: "support contact missing", step: "release", time: 12,
+    geometries: ["fixture_right", "piece"], distance_mm: 12.01 };
+  const source = (number: number, height?: number) => ({ type: "CUSTOM", name: "simulation.completed", value: {
+    batch_id: `batch-${number}`, artifact_id: `artifact-${number}`, program_revision: `candidate-${number}`,
+    geometry_revision: "v1", cell_version: "cell-v1",
+    proposal: height ? { transfer_height_mm: height, reason: "Raise before turning" } : null,
+    results: [{ scenario_id: "A-base0", status: "failed", trajectory: `trace-${number}`, diagnostic: failure }],
+  } });
+  const decide = (number: number, decision: string, comment = "") => ({ type: "CUSTOM", name: "simulation.correction", value: {
+    batch_id: `batch-${number}`, decision, comment,
+  } });
+  const events = [source(1, 250), decide(1, "accept"), source(2, 300), decide(2, "comment", "Check the destination."),
+    decide(2, "accept"), source(3, 350), decide(3, "accept"), source(4),
+    { type: "CUSTOM", name: "candidate.ready", value: { artifact_id: "program", revision_id: "candidate-4",
+      geometry_revision: "v1", points: [] } }];
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: events.length,
+      events: events.map((event, index) => ({ seq: index + 1, event })) } });
+  });
+  await page.route("**/artifacts/trace-*", (route) => route.fulfill({ json: {
+    geometry: [], frames: [], status: "failed", diagnostic: failure,
+  } }));
+  let action: unknown;
+  await page.route("**/commands", (route) => {
+    action = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: { job_id: "rerun" } });
+  });
+  await page.goto("/");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.getByRole("article", { name: /^Validation run/ })).toHaveCount(4);
+  await expect(chat.getByText("Validation run 1 · Correction accepted · 250 mm")).toBeVisible();
+  await expect(chat.getByText("Validation run 2 · Comment on correction · 300 mm · Check the destination.")).toBeVisible();
+  await expect(chat.getByText("Validation run 3 · Correction accepted · 350 mm")).toBeVisible();
+  const second = chat.getByRole("article", { name: "Validation run 2" });
+  await expect(second.getByText("Transfer height · 250 mm")).toBeVisible();
+  await second.getByText("Scenario results").click();
+  await expect(second.getByText(/Release part .*Support post \/ Part .*12\.01 mm/)).toBeVisible();
+  await second.getByRole("button", { name: "View scenarios" }).click();
+  const grid = page.getByRole("region", { name: "Scenario validation" });
+  await expect(grid.getByText("Historical run · 2")).toBeVisible();
+  await expect(grid.getByRole("button", { name: "Run in updated cell" })).toHaveCount(0);
+  await grid.getByRole("button", { name: /Tray A · Base ·|Tray A · Base/ }).first().click();
+  await expect(grid.locator(".playback canvas")).toBeVisible();
+  await expect(grid.locator(".playback [role=alert]")).toHaveCount(0);
+  await page.getByLabel("Validation run", { exact: true }).selectOption("");
+  await grid.getByRole("button", { name: "Run in updated cell" }).click();
+  await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
+    payload: { artifact_id: "artifact-4", decision: "revalidate" } });
 });

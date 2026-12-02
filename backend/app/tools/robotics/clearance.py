@@ -53,7 +53,7 @@ def contact_pair(first, second, step):
             return True
         if "tray" in names and step["step"] in ("close", "lift"):
             return True
-        if any(name.startswith("fixture_") for name in names) and (
+        if ("receiving_tray" in names or any(name.startswith("fixture_") for name in names)) and (
             step["mode"] == "seated" or step["step"] == "lower-seat"
         ):
             return True
@@ -124,7 +124,8 @@ class Clearance:
                        for part in self.piece), default=30)
             if gap > self.policy.max_support_gap_mm:
                 return {"reason": "support contact missing", "step": step["step"],
-                        "time": step["t"], "geometries": [support, "piece"], "distance_mm": gap}
+                        "time": step["t"], "geometries": [support, "piece"], "distance_mm": gap,
+                        "required_mm": self.policy.max_support_gap_mm}
         return None
 
     def grasp_contact(self, data, step):

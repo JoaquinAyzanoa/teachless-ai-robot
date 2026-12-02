@@ -12,7 +12,7 @@ from pydantic import Field
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
 from backend.app.storage.jobs import Conflict, encode
-from backend.app.tools.cell import FIXTURE_DIR, catalog, profile, scenarios
+from backend.app.tools.cell import CURRENT_CELL_VERSION, FIXTURE_DIR, cell_layout, profile, scenarios
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario, trace_digest
 from backend.app.workflows.publish import Publication
@@ -34,11 +34,12 @@ def all_scenarios_passed(expected_ids, results):
             and all(row["status"] == "passed" for row in results))
 
 
-def cell_digest():
+def cell_digest(cell_version=CURRENT_CELL_VERSION):
     digest = hashlib.sha256()
     for name in ("scene.xml", "frames.json", "scenarios.json", "profile.json", "program.json", "robot-policy.json", "menagerie-revision"):
         digest.update(name.encode())
-        digest.update((FIXTURE_DIR / name).read_bytes())
+        folder = cell_layout(cell_version) if name in {"scene.xml", "frames.json"} else FIXTURE_DIR
+        digest.update((folder / name).read_bytes())
     return digest.hexdigest()
 
 
@@ -70,10 +71,9 @@ def check_batch(conn, jobs, session_id, batch_id, report, program):
         report["program_revision"] != program.revision
         or report["geometry_revision"] != program.geometry_revision
         or report["cell_version"] != program.cell_version
-        or program.cell_version != catalog().cell_version
         or report["profile_id"] != program.profile_id
         or program.profile_id != profile().profile_id
-        or report["cell_digest"] != cell_digest()
+        or report["cell_digest"] != cell_digest(program.cell_version)
         or len(report["scenario_ids"]) != 8
         or set(report["scenario_ids"]) != set(expected_ids)
         or not all_scenarios_passed(expected_ids, report["results"])
@@ -123,7 +123,7 @@ async def prepare_release(jobs, store, job):
                           separators=(",", ":"), ensure_ascii=False) + "\n").encode()
     digest = hashlib.sha256(payload).hexdigest()
     imported = ProgramV1.model_validate_json(payload)
-    model = model_for(imported.part_size_mm)
+    model = model_for(imported.part_size_mm, cell_version=imported.cell_version)
     expected = {item["scenario_id"]: item for item in report["results"]}
     verified = []
     cancelled = Event()

@@ -100,7 +100,7 @@ def candidate(rule_set_id, geometry_revision, rule_entries, measurements, before
 
 
 def reach_diagnostics(program):
-    model = load_scene().compile()
+    model = load_scene(cell_version=program.cell_version).compile()
     home = home_configuration(model)
     pending = {}
     for scenario in scenarios():

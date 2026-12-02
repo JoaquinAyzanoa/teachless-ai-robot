@@ -4,11 +4,13 @@ import pytest
 from backend.app.infra.settings import ROOT
 from backend.app.tools.cell import robot_policy, scenarios
 from backend.app.tools.robotics.clearance import Clearance, signed_distance_mm
+from backend.app.tools.robotics.grasp_binding import propose_grasps
 from backend.app.tools.robotics.motion_checks import MotionChecks
 from backend.app.tools.robotics.scenario import IntervalClearance, run_scenario
 from backend.app.tools.robotics.scene import model_for
 from backend.app.workflows.compile_candidate import candidate
 from backend.app.workflows.reference_playback import reference_rules
+from test_grasp_binding import box_mesh
 
 
 def test_signed_distance_and_collision_between_safe_endpoints():
@@ -69,7 +71,8 @@ def test_revised_transfer_passes_every_scenario():
         pytest.skip("Run scripts/setup-models")
     p, _, _ = candidate("set", "v2", reference_rules(),
                         {"part.length": 120, "part.height": 16, "part.width": 40})
-    model = model_for(p.part_size_mm)
+    p = p.model_copy(update={"cell_version": "cell-v1"})
+    model = model_for(p.part_size_mm, cell_version=p.cell_version)
     _, original = run_scenario(p, model, next(s for s in scenarios() if s.scenario_id == "A-left"))
     assert original["status"] == "failed"
     adjusted = p.model_copy(update={"transfer_height_mm": 250})
@@ -78,3 +81,21 @@ def test_revised_transfer_passes_every_scenario():
     assert all(r["status"] == "passed" for r in results), results
     assert max(r["maximum_sample_motion_mm"] for r in results) <= 1
     assert min(r["minimum_mm"] for r in results) >= 5
+
+
+def test_short_variant_clears_the_receiving_tray_but_cannot_span_the_legacy_posts():
+    if not (ROOT / "data/menagerie/revision").exists():
+        pytest.skip("Run scripts/setup-models")
+    p, _, _ = candidate("set", "v2", reference_rules(),
+                        {"part.length": 78, "part.height": 20, "part.width": 40})
+    p = p.model_copy(update={"transfer_height_mm": 250, "gripper_control": "bilateral-contact",
+                             "grasp_supports": propose_grasps(box_mesh(p.part_size_mm), grasp_x_mm=39)})
+    legacy = p.model_copy(update={"cell_version": "cell-v1"})
+    _, old = run_scenario(legacy, model_for(p.part_size_mm, cell_version=legacy.cell_version), scenarios()[0])
+    assert old["diagnostic"]["reason"] == "support contact missing"
+    assert old["diagnostic"]["geometries"] == ["fixture_right", "piece"]
+    model = model_for(p.part_size_mm, cell_version=p.cell_version)
+    for scenario in (scenarios()[0], scenarios()[2], scenarios()[3]):
+        trace, result = run_scenario(p, model, scenario)
+        assert result["status"] == "passed", result
+        assert trace.steps[-1]["step"] == "return"

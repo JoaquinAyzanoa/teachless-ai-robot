@@ -36,8 +36,8 @@ function makeMesh(item: Geometry) {
   }));
 }
 
-export function RobotPlayback({ session, artifactId, copy, initialTime = 0 }: {
-  session: string; artifactId: string; copy: Copy; initialTime?: number;
+export function RobotPlayback({ session, artifactId, copy, initialTime = 0, showDiagnostic = true }: {
+  session: string; artifactId: string; copy: Copy; initialTime?: number; showDiagnostic?: boolean;
 }) {
   const view = useRef<HTMLDivElement>(null);
   const drawAt = useRef<(seconds: number) => void>(() => {});
@@ -153,7 +153,7 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0 }: {
   return <section className="playback" aria-label={copy.simulation}>
     <div className="viewer"><div className="viewport" ref={view} /></div>
     {error && <p role="alert">{copy.viewerError}</p>}
-    {data?.diagnostic && <p role="alert">{simulationReason(data.diagnostic.reason, copy)}</p>}
+    {showDiagnostic && data?.diagnostic && <p role="alert">{simulationReason(data.diagnostic.reason, copy)}</p>}
     <div className="actions">
       <button disabled={!duration} onClick={() => {
         if (current.current >= duration) seek(0);

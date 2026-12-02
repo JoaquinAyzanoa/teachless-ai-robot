@@ -1,23 +1,10 @@
 import { lazy, Suspense, useState } from "react";
-import { command } from "../api/session";
-import { componentLabel, movementLabel, scenarioLabel, simulationReason } from "../i18n/labels";
+import { command, type SessionEvent } from "../api/session";
+import { scenarioLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
+import { diagnosticSummary, type Correction, type Result, type ValidationRun } from "./validation";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
-
-export type Result = {
-  scenario_id: string; status: "passed" | "failed" | "inconclusive"; trajectory: string;
-  diagnostic?: { reason: string; step: string; time: number; geometries?: string[] };
-  grasp?: { width_mm: number } | null;
-  pad_gaps_mm?: [number, number];
-  apertures_mm?: { close?: number };
-  yaw_deg?: number;
-};
-export type Batch = {
-  artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
-  results: Result[];
-  proposal?: { transfer_height_mm: number; reason: string } | null;
-};
 
 const IDS = ["A-base0", "A-base90", "A-left", "A-right", "B-base0", "B-base90", "B-left", "B-right"];
 
@@ -38,30 +25,45 @@ export function OriginalPlayback({ result, session, copy, locale }: {
   </section>;
 }
 
-export function ScenarioGrid({ batch, session, copy, progress }: {
-  batch?: Batch; session: string; copy: Copy; progress?: { finished: number; passed: number };
+export function ScenarioGrid({ run, session, copy, locale, progress, historical, canCorrect, canRevalidate, decision, events, onRerun }: {
+  run?: ValidationRun; session: string; copy: Copy; locale: string; progress?: { finished: number; passed: number };
+  historical: boolean; canCorrect: boolean; canRevalidate: boolean; decision?: Correction; events: SessionEvent[];
+  onRerun: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
+  const batch = run?.batch;
   const results = batch?.results ?? [];
   const detail = results.find((result) => result.scenario_id === selectedId);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const components = detail?.diagnostic?.geometries?.map((geometry) => componentLabel(geometry, copy)).filter(Boolean);
+  const [submittedJob, setSubmittedJob] = useState<string>();
+  const jobFailed = !!submittedJob && events.some(({ event }) => event.type === "RUN_ERROR" &&
+    (event.metadata as { jobId?: string } | undefined)?.jobId === submittedJob);
+  const pending = busy || (!!submittedJob && !jobFailed);
   const passed = results.length ? results.filter((result) => result.status === "passed").length : progress?.passed ?? 0;
-  async function correct(decision: string) {
+  async function correct(choice: Correction["decision"]) {
     if (!batch) return;
     setBusy(true);
     setError(false);
     try {
-      await command(session, "correct_simulation", { artifact_id: batch.artifact_id, decision, comment },
+      const response = await command(session, "correct_simulation", { artifact_id: batch.artifact_id, decision: choice, comment },
         batch.geometry_revision);
+      if (choice !== "comment") setSubmittedJob(response.job_id);
+      if (choice === "accept" || choice === "revalidate") onRerun();
       setComment("");
     } catch { setError(true); }
     finally { setBusy(false); }
   }
   return <section className="simulation-grid" aria-label={copy.scenarios}>
     <strong>{copy.scenarios} · {passed}/8</strong>
+    {run && <div className="original-simulation-summary">
+      {historical && <span>{copy.historicalRun} · {run.number}</span>}
+      <span>{run.height == null ? copy.standardTransfer : `${copy.transferHeight} · ${run.height} mm`}</span>
+    </div>}
+    {canRevalidate && <div><button className="primary" disabled={pending} onClick={() => void correct("revalidate")}>
+      {pending ? copy.working : copy.revalidateCell}
+    </button></div>}
     <div className="scenario-cards">
       {IDS.map((id) => {
         const card = results.find((r) => r.scenario_id === id);
@@ -71,28 +73,30 @@ export function ScenarioGrid({ batch, session, copy, progress }: {
           {card && <span className={`scenario-icon ${card.status}`}>
             {card.status === "passed" ? "✓" : card.status === "failed" ? "×" : "?"}
           </span>}
-          <span>{card?.diagnostic ? `${[movementLabel(card.diagnostic.step, copy), simulationReason(card.diagnostic.reason, copy)].filter(Boolean).join(" · ")}`
+          <span>{card?.diagnostic ? diagnosticSummary(card.diagnostic, copy, locale)
             : card ? copy.complete : copy.working}</span>
         </button>;
       })}
     </div>
     {detail && <div>
-      <p>{scenarioLabel(detail.scenario_id, copy)}{components?.length ? ` · ${components.join(" / ")}` : ""}</p>
+      <p><strong>{scenarioLabel(detail.scenario_id, copy)}</strong></p>
+      {detail.diagnostic && <p>{diagnosticSummary(detail.diagnostic, copy, locale)}</p>}
       {detail.grasp && <p>{copy.graspWidth} · {Number(detail.grasp.width_mm.toFixed(2))} mm</p>}
       <Suspense fallback={<p>{copy.connect}</p>}>
         <RobotPlayback key={detail.trajectory} session={session} artifactId={detail.trajectory} copy={copy}
-          initialTime={selectedId ? detail.diagnostic?.time : 0} />
+          initialTime={selectedId ? detail.diagnostic?.time : 0} showDiagnostic={false} />
       </Suspense>
     </div>}
-    {batch?.proposal && <section className="card rule-review">
+    {batch?.proposal && canCorrect && decision?.decision !== "reject" && <section className="card rule-review">
       <strong>{copy.proposedCorrection}</strong>
       <p>{copy.raiseTransfer} · {batch.proposal.transfer_height_mm} mm</p>
       <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
       <div className="actions">
-        <button className="primary" onClick={() => void correct("accept")} disabled={busy}>{copy.acceptCorrection}</button>
-        <button onClick={() => void correct("comment")} disabled={busy || !comment.trim()}>{copy.comment}</button>
+        <button className="primary" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>
+        <button onClick={() => void correct("reject")} disabled={pending}>{copy.reject}</button>
+        <button onClick={() => void correct("comment")} disabled={pending || !comment.trim()}>{copy.comment}</button>
       </div>
-      {error && <span role="alert">{copy.actionError}</span>}
     </section>}
+    {(error || jobFailed) && <span role="alert">{copy.actionError}</span>}
   </section>;
 }

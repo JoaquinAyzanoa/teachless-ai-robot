@@ -1,3 +1,5 @@
+from itertools import product
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -8,10 +10,10 @@ from backend.app.tools.robotics.reach import home_configuration, tcp_pose
 
 def transform_points(program, scenario, model, *, cell_frames=None, grasp=None):
     policy = robot_policy()
-    cell_frames = cell_frames or frames()
+    cell_frames = cell_frames or frames(program.cell_version)
     tray = cell_frames[scenario.pose.parent]
     part = tray.compose(scenario.pose)
-    seat = cell_frames["seat"]
+    seat = placement_pose(program, part, cell_frames)
     rotation = Rotation.from_euler("x", 180, degrees=True)
     if scenario.orientation == "base90":
         rotation = Rotation.from_euler("z", 90, degrees=True) * rotation
@@ -68,11 +70,23 @@ def seat_targets(seat, tcp_to_part_offset, tcp_to_part_rotation, along_tool_axis
     return {"seat": (position, rotation), "seat_approach": (position + retreat, rotation)}
 
 
-def fit_support(scenario, dimensions):
-    from itertools import product
+def rotated_bounds(rotation, dimensions):
+    corners = rotation.apply(list(product(*[(0, value) for value in dimensions])))
+    return np.min(corners, axis=0), np.max(corners, axis=0)
 
+
+def placement_pose(program, part, cell_frames):
+    seat = cell_frames["seat"]
+    if program.cell_version == "cell-v1":
+        return seat
+    low, high = rotated_bounds(part.rotation, program.part_size_mm)
+    offset = np.r_[((low + high) / 2)[:2], low[2]]
+    return seat.model_copy(update={"xyz_mm": tuple(np.asarray(seat.xyz_mm) - offset), "xyzw": part.xyzw})
+
+
+def fit_support(scenario, dimensions):
     pose = scenario.pose
-    outline = np.asarray(list(product(*[(0, value) for value in dimensions])))
-    z = -float(np.min(pose.rotation.apply(outline)[:, 2]))
+    low, _ = rotated_bounds(pose.rotation, dimensions)
+    z = -float(low[2])
     updated = pose.model_copy(update={"xyz_mm": (*pose.xyz_mm[:2], z)})
     return scenario.model_copy(update={"pose": updated})
