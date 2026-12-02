@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useState } from "react";
 import { command, post, request, type Locale, type Robot, type Snapshot } from "./api/session";
+import type { EvidenceTarget } from "./evidence/PointGraph";
 import type { Dimension, Drawing } from "./drawing/DrawingView";
 import { ChatPanel } from "./components/ChatPanel";
 import { Workspace } from "./components/Workspace";
@@ -15,6 +16,7 @@ export function App() {
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState(false);
   const [sketchFocus, setSketchFocus] = useState<string | null>(null);
+  const [evidence, setEvidence] = useState<EvidenceTarget | null>(null);
   const [dimension, setDimension] = useState<{ dimension: Dimension; drawing: Drawing } | null>(null);
   const [state, dispatch] = useReducer(sessionReducer, initialState);
   const copy = text[locale];
@@ -83,9 +85,10 @@ export function App() {
     </header>
     {error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
-      <ChatPanel copy={copy} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus}
+      <ChatPanel copy={copy} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus} onEvidence={setEvidence}
         selected={dimension?.drawing.revision_id === revision ? dimension : null} />
       <Workspace copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
+        evidence={evidence} closeEvidence={() => setEvidence(null)}
         onDimension={(drawing, dimension) => setDimension({ drawing, dimension })} />
     </main> : <main className="entry panel">
       <h2>{copy.intro}</h2>

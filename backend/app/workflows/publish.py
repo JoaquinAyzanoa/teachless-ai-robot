@@ -43,6 +43,18 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                     remember_event(conn, session, seq, role="reglas", kind="evaluation",
                                    subject_id=value["rule_id"],
                                    summary=f'{value["target"]}: {value["explanation"]}. {reference}')
+                if event.get("name") in {"cad.reconstructed", "variant.ready"}:
+                    from backend.app.storage.agent_memory import remember_event
+
+                    value = event["value"]
+                    revision = value["revision_id"]
+                    if "comparison" in value:
+                        changes = value["comparison"]["discrepancies"]
+                        summary = f"CAD measured revision {revision}: {changes or 'geometry verified'}"
+                    else:
+                        summary = f'{value["label"]}: {value["before_mm"]} → {value["after_mm"]} mm.'
+                    remember_event(conn, session, seq, role="cad", kind="measurement",
+                                   subject_id=value["source_id"], summary=summary, revision=revision)
                 if event.get("name") in {"rules.reviewed", "rules.corrected"}:
                     artifact_id = event["value"]["artifact_id"]
                     jobs.enqueue(conn, job.session_id, f"compile:{artifact_id}", "compile_candidate",

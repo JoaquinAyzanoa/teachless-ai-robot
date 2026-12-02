@@ -4,6 +4,7 @@ import { command, request, type Attachment, type SessionEvent } from "../api/ses
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import type { Dimension, Drawing } from "../drawing/DrawingView";
+import type { EvidenceTarget } from "../evidence/PointGraph";
 import { CandidateView, PendingRules, type Candidate, type Pending } from "../rules/Candidate";
 import { RuleReview, type RuleProposal } from "../rules/RuleReview";
 import { MissingMeasures } from "../sketch/MissingMeasures";
@@ -22,9 +23,10 @@ function jobInfo(events: SessionEvent[]) {
   return jobs;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected }: {
+export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
   onSketchFocus: (field: string) => void;
+  onEvidence: (target: EvidenceTarget) => void;
   selected: { dimension: Dimension; drawing: Drawing } | null;
 }) {
   const [draft, setDraft] = useState("");
@@ -110,6 +112,11 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
         const tool = custom(event, "tool.status"), progress = custom(event, "job.progress");
         if (user || response) return <p className={`message ${user ? "user" : ""}`} key={seq}>{(user ?? response).text}</p>;
+        const recalled = custom(event, "memory.consulted");
+        if (recalled) return <div className="actions" key={seq}>
+          {(recalled.memory_ids as string[]).map((id, i) => <button key={id}
+            onClick={() => onEvidence({ kind: "memory", memory: id })}>{copy.openSource} {i + 1}</button>)}
+        </div>;
         if (custom(event, "rules.analyzing")) return <p className="progress" key={seq}>{copy.analyzeRules}</p>;
         if (tool || progress) return <p className="progress" key={seq}>{tool ? `${copy.operation} · ${tool.name}` : progress.message}</p>;
         return null;
@@ -117,7 +124,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
         copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
         focus={onSketchFocus} />)}
-      {candidate && <CandidateView copy={copy} candidate={candidate} />}
+      {candidate && <CandidateView copy={copy} candidate={candidate}
+        select={(point) => onEvidence({ kind: "point", candidate: candidate.revision_id, point: point.point_id })} />}
       {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending} />}
       {ruleProposal && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}

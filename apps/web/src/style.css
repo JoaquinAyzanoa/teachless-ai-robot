@@ -73,3 +73,6 @@ label { display: grid; gap: 5px; }
 .rule-row { padding: 8px 0; border-top: 1px solid var(--line); }
 .rule-row p { margin: 0; }
 button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
+.graph-view { display: grid; gap: 12px; }
+.graph-canvas { height: min(58vh, 500px); min-height: 280px; background: var(--ice-blue); border-radius: 14px; }
+.graph-view pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -30,6 +30,10 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         with jobs.db.connect() as conn:
             context = json.loads(jobs.session_row(conn, job.session_id)["context_json"])
         notes = await memory(job, "reglas", "History rules and examples", context) if memory else []
+        if notes:
+            jobs.progress(job, {"type": "CUSTOM", "name": "memory.consulted", "value": {
+                "role": "reglas", "memory_ids": [item.memory_id for item in notes],
+            }})
         return await discover(jobs, store, job, provider,
                               [f"{item.memory_id}: {item.summary}" for item in notes],
                               context.get("locale"))
@@ -147,13 +151,21 @@ def main() -> None:
         async def run() -> None:
             from backend.app.storage.agent_memory import live_recall
 
+            from backend.app.storage.graph import Graph
+            from backend.app.storage.project_evidence import project_loop
+
             provider = AnthropicProvider(claude)
+            graph = Graph(service.bolt_uri)
+            projection = asyncio.create_task(project_loop(jobs.db, graph))
             try:
                 await work(
                     jobs, ArtifactStore(service.data_dir), provider,
                     live_recall(jobs.db, semvec, service.bolt_uri),
                 )
             finally:
+                projection.cancel()
+                await asyncio.gather(projection, return_exceptions=True)
+                graph.close()
                 await provider.close()
 
         asyncio.run(run())

@@ -113,7 +113,15 @@ class Jobs:
             row = self.job_row(conn, job.session_id, job.id)
             if (row["attempt"] == job.attempt and row["state"] == "running"
                     and not row["cancel_requested"]):
-                self.event(conn, job.session_id, payload, job.id, job.attempt)
+                seq = self.event(conn, job.session_id, payload, job.id, job.attempt)
+                if payload.get("name") == "memory.consulted":
+                    conn.execute(
+                        "INSERT OR IGNORE INTO evidence_outbox(projection_key,payload_json) VALUES(?,?)",
+                        (f"assignment:{job.session_id}:{job.id}:{seq}", encode({
+                            "kind": "assignment", "session_id": job.session_id,
+                            "revision_id": job.source_revision, **payload["value"],
+                        })),
+                    )
 
     @staticmethod
     def job_row(conn, session_id, job_id):

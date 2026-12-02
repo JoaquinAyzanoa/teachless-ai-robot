@@ -3,14 +3,17 @@ import { artifactUrl, type Attachment, type SessionEvent } from "../api/session"
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
+import type { EvidenceTarget } from "../evidence/PointGraph";
 import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
 
+const PointGraph = lazy(() => import("../evidence/PointGraph").then(({ PointGraph }) => ({ default: PointGraph })));
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
-export function Workspace({ copy, session, attachment, events, sketchFocus, revision, onDimension }: {
+export function Workspace({ copy, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence }: {
   copy: Copy; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
+  evidence: EvidenceTarget | null; closeEvidence: () => void;
   onDimension: (drawing: Drawing, dimension: Dimension) => void;
 }) {
   const meshId = events.map(({ event }) => custom(event, "mesh.ready"))
@@ -61,7 +64,12 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
     <h2>{copy.workspace}</h2>
-    {attachment ? <div className="artifact">
+    {evidence ? <div>
+      <button onClick={closeEvidence}>{copy.closeEvidence}</button>
+      <Suspense fallback={<p>{copy.evidencePending}</p>}>
+        <PointGraph key={JSON.stringify(evidence)} session={session} target={evidence} copy={copy} />
+      </Suspense>
+    </div> : attachment ? <div className="artifact">
       <div className="artifact-header">
         <strong>{attachment.filename}</strong>
         <span>{copy.original} · {attachment.revision_id.slice(0, 15)}</span>

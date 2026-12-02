@@ -1,0 +1,2 @@
+CREATE CONSTRAINT evidence_key IF NOT EXISTS
+FOR (n:Evidence) REQUIRE n.key IS UNIQUE

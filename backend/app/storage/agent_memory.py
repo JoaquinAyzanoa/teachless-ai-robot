@@ -24,7 +24,8 @@ def record(conn, observation: MemoryObservation) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO evidence_outbox(projection_key,payload_json) VALUES(?,?)",
         (observation.memory_id, encode({
-            "kind": "memory", **data, "evidence_keys": keys,
+            **data, "observation_kind": data["kind"], "kind": "memory",
+            "evidence_keys": keys,
         })),
     )
 
