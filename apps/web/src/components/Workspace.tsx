@@ -7,7 +7,7 @@ import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
 import { OriginalPlayback, ScenarioGrid } from "../simulation/ScenarioGrid";
 import type { Result, validationHistory } from "../simulation/validation";
 import type { EvidenceTarget } from "../evidence/PointGraph";
-import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
+import { DrawingView, type MarkedDrawing, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
 
@@ -25,11 +25,11 @@ function latestJobEvent(events: SessionEvent[], operation: string, artifactId: s
     ["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type))?.event ?? queued?.event : undefined;
 }
 
-export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, onDimension, evidence, closeEvidence,
+export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, marked, onMark, evidence, closeEvidence,
   validation, cellVersion, selectedBatch, inspectSimulation }: {
   copy: Copy; locale: Locale; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
   evidence: EvidenceTarget | null; closeEvidence: () => void;
-  onDimension: (drawing: Drawing, dimension: Dimension) => void;
+  marked: MarkedDrawing | null; onMark: (drawing: MarkedDrawing) => void;
   validation: ReturnType<typeof validationHistory>; cellVersion?: string; selectedBatch?: string;
   inspectSimulation: (id?: string) => void;
 }) {
@@ -218,7 +218,8 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
       : drawingOpen && drawing ? <>
           {variant && <p>{dimensionLabel(variant.label)} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}
-            onSelect={(dimension) => onDimension(drawing, dimension)} />
+            mark={marked?.drawing.drawing_id === drawing.drawing_id ? marked.mark : undefined}
+            onMark={(mark) => onMark({ drawing, mark })} />
         </>
         : comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />
         : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>

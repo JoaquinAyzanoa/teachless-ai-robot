@@ -44,6 +44,87 @@ test("mark the left dimension on a zoomed drawing and submit that exact ID", asy
   });
 });
 
+test("the outline selects its length across approval and an unmapped mark cannot send a chat command", async ({ page }) => {
+  const events = [
+    { type: "CUSTOM", name: "artifact.uploaded", value: { artifact_id: "part", revision_id: "source", kind: "step", filename: "piece.step" } },
+    { type: "CUSTOM", name: "drawing.ready", value: { source_id: "part", revision_id: "r1", mapping_id: "edge-map",
+      drawing_id: "edge-sheet", auto_open: true, requested_in_chat: true } },
+    { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "r1", kind: "original_drawing" } },
+  ];
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...snapshot, active_revision: null, last_seq: events.length,
+      events: events.map((event, index) => ({ seq: index + 1, event })) } });
+  });
+  await page.route("**/artifacts/edge-map", (route) => route.fulfill({ json: {
+    width: 300, height: 180, revision_id: "r1", sheet_version: 1,
+    dimensions: [{ dimension_id: "dim-length", feature_id: "body", parameter_id: "length", view_id: "top",
+      label: "Length", value_mm: 78, hit_box: [104, 104, 32, 18], reference_options: ["min", "max", "center"] }],
+  } }));
+  await page.route(/\/artifacts\/edge-sheet\?presentation=true$/, (route) => route.fulfill({ contentType: "image/svg+xml", body: `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 180">
+      <g id="view-top" fill="none" stroke="black">
+        <polyline points="40,30 200,30"/><polyline points="40,90 200,90"/>
+        <polyline points="40,30 40,90"/><polyline points="200,30 200,90"/>
+        <g id="dim-length">
+          <line class="extension-line" x1="40" x2="40" y1="92" y2="125"/>
+          <line class="extension-line" x1="200" x2="200" y1="92" y2="125"/>
+          <line class="dimension-line" x1="40" x2="200" y1="120" y2="120"/>
+        </g>
+      </g>
+    </svg>` }));
+  let releaseApproval!: () => void;
+  const approval = new Promise<void>((resolve) => { releaseApproval = resolve; });
+  let sentApproval = false;
+  await page.route(/\/events\?/, async (route) => {
+    if (sentApproval) return route.fulfill({ status: 204 });
+    sentApproval = true;
+    await approval;
+    const event = { type: "CUSTOM", name: "review.decided", value: { review_id: "review", revision_id: "r1", decision: "accept" } };
+    return route.fulfill({ contentType: "text/event-stream", body: `id: 4\ndata: ${JSON.stringify(event)}\n\n` });
+  });
+  const commands: unknown[] = [];
+  await page.route("**/commands", (route) => {
+    const command = route.request().postDataJSON();
+    commands.push(command);
+    if (command.kind === "review") releaseApproval();
+    return route.fulfill({ status: 202, json: { job_id: "test" } });
+  });
+  await page.goto("/");
+  const drawing = page.getByRole("img", { name: "Dimensioned drawing" });
+  await expect(drawing.getByRole("button", { name: "Length 78 mm" })).toBeVisible();
+  const entry = page.getByRole("textbox", { name: "Describe the part change…" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await entry.fill("cámbialo a 80");
+  async function mark(points: [number, number][]) {
+    const screen = await drawing.evaluate((svg: SVGSVGElement, points) => points.map(([x, y]) => {
+      const point = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM()!);
+      return { x: point.x, y: point.y };
+    }), points);
+    await page.mouse.move(screen[0].x, screen[0].y);
+    await page.mouse.down();
+    for (const point of screen.slice(1)) await page.mouse.move(point.x, point.y, { steps: 4 });
+    await page.mouse.up();
+  }
+  await mark([[220, 95], [240, 95]]);
+  await expect(page.getByText("No editable dimension under this mark")).toBeVisible();
+  await expect(send).toBeDisabled();
+  await entry.press("Enter");
+  expect(commands).toHaveLength(0);
+  await mark([[44, 90], [121, 92], [194, 89]]);
+  await expect(drawing.getByRole("button", { name: "Length 78 mm" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Length · 78 mm", { exact: true })).toBeVisible();
+  await expect(page.getByText("Accept this drawing before applying the change.")).toBeVisible();
+  await expect(send).toBeDisabled();
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.getByText("Accept this drawing before applying the change.")).toHaveCount(0);
+  await expect(page.getByText("Length · 78 mm", { exact: true })).toBeVisible();
+  await page.getByLabel("Fixed reference").selectOption("min");
+  await entry.press("Enter");
+  await expect.poll(() => commands[1]).toMatchObject({ kind: "edit_parameter", revision_id: "r1",
+    payload: { dimension_id: "dim-length", mapping_id: "edge-map", reference: "min", message: "cámbialo a 80" } });
+});
+
 test("the pending variant opens its own 3D mesh", async ({ page }) => {
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const source = await (await route.fetch()).json();

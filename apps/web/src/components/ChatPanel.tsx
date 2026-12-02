@@ -3,7 +3,7 @@ import { command, request, type Attachment, type Locale, type SessionEvent } fro
 import { dimensionLabel, displayExplanation } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, unattendedDrawings } from "../state/sessionReducer";
-import type { Dimension, Drawing } from "../drawing/DrawingView";
+import type { Dimension, MarkedDrawing } from "../drawing/DrawingView";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { CandidateView, PendingRules, type Candidate, type Pending } from "../rules/Candidate";
 import { ReleasePanel, type Release } from "../release/ReleasePanel";
@@ -27,13 +27,14 @@ function Message({ text, user, copy }: { text: string; user?: boolean; copy: Cop
   </article>;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence, locale,
-  validation, inspectSimulation }: {
+export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, marked, onEvidence, locale,
+  validation, inspectSimulation, onChooseDimension, onClearMark }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
   onSketchFocus: (field: string) => void;
   locale: Locale;
   onEvidence: (target: EvidenceTarget) => void;
-  selected: { dimension: Dimension; drawing: Drawing } | null;
+  marked: MarkedDrawing | null;
+  onChooseDimension: (dimension: Dimension) => void; onClearMark: () => void;
   validation: ReturnType<typeof validationHistory>; inspectSimulation: (id: string) => void;
 }) {
   const dragDepth = useRef(0);
@@ -47,9 +48,13 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const [draggingFile, setDraggingFile] = useState(false);
   const [draft, setDraft] = useState("");
   const [reference, setReference] = useState<{ dimension: string; value: string } | null>(null);
-  const options = selected?.dimension.reference_options ?? [];
+  const selected = marked?.mark.kind === "dimension" ? marked.mark.dimension : undefined;
+  const dimensionKey = selected && `${marked?.drawing.mapping_id}:${selected.dimension_id}`;
+  const options = selected?.reference_options ?? [];
   const selectedReference = options.length === 1 ? options[0]
-    : reference?.dimension === selected?.dimension.dimension_id ? reference?.value : undefined;
+    : reference?.dimension === dimensionKey ? reference?.value : undefined;
+  const editApproved = marked?.drawing.revision_id === revision;
+  const editPending = !!marked && (!selected || !editApproved || (options.length > 0 && !selectedReference));
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -96,15 +101,15 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   }
 
   async function send() {
-    if (!draft.trim() || sending || pendingUpload || (selected && !selectedReference)) return;
+    if (!draft.trim() || sending || pendingUpload || editPending) return;
     setSending(true);
     setError(null);
     followLatest.current = true;
     try {
       const kind = selected ? "edit_parameter" : "chat";
-      const payload = selected ? {
-        message: draft.trim(), mapping_id: selected.drawing.mapping_id,
-        dimension_id: selected.dimension.dimension_id, reference: selectedReference,
+      const payload = selected && marked ? {
+        message: draft.trim(), mapping_id: marked.drawing.mapping_id,
+        dimension_id: selected.dimension_id, reference: selectedReference,
       } : { message: draft.trim(), artifact_id: attachment?.artifact_id };
       const key = JSON.stringify([payload, revision]);
       if (pendingCommand.current?.key !== key) {
@@ -227,11 +232,20 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             void send();
           }
         }} />
-      {selected && <div className="card">
-        <strong>{dimensionLabel(selected.dimension.label)} · {selected.dimension.value_mm} mm</strong>
-        {options.length > 1 && <label>{copy.fixedReference}
-          <select value={selectedReference ?? ""} onChange={(event) => setReference({
-            dimension: selected.dimension.dimension_id, value: event.target.value,
+      {marked && <div className="card drawing-mark">
+        <div className="drawing-mark-header">
+          <strong role="status">{selected ? `${dimensionLabel(selected.label)} · ${selected.value_mm} mm`
+            : marked.mark.kind === "ambiguous" ? copy.markAmbiguous : copy.markUnmatched}</strong>
+          <button type="button" onClick={() => { setReference(null); onClearMark(); }}>{copy.clearMark}</button>
+        </div>
+        {marked.mark.kind === "ambiguous" && <div className="actions">
+          {marked.mark.dimensions.map((dimension) => <button type="button" key={dimension.dimension_id}
+            onClick={() => onChooseDimension(dimension)}>{dimensionLabel(dimension.label)} · {dimension.value_mm} mm</button>)}
+        </div>}
+        {selected && !editApproved && <p>{copy.approveToEdit}</p>}
+        {selected && dimensionKey && options.length > 1 && <label>{copy.fixedReference}
+          <select aria-label={copy.fixedReference} value={selectedReference ?? ""} onChange={(event) => setReference({
+            dimension: dimensionKey, value: event.target.value,
           })}>
             <option value="">{copy.select}</option>
             {options.map((option) => <option key={option} value={option}>
@@ -260,7 +274,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           <span>{attachment.filename}</span>
         </span>}
         <button className="primary send-button" type="submit" aria-label={copy.send} title={copy.send}
-          disabled={!draft.trim() || sending || pendingUpload || (!!selected && !selectedReference)}>
+          disabled={!draft.trim() || sending || pendingUpload || editPending}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 19V5m-6 6 6-6 6 6" />

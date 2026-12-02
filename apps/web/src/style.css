@@ -152,6 +152,9 @@ label { display: grid; gap: 5px; }
   padding: 5px 6px; outline: none; line-height: 1.5; }
 .compose textarea::placeholder { color: #58677c; }
 .compose-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.drawing-mark-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.drawing-mark-header button { padding: 3px 8px; font-size: .75rem; }
+.drawing-mark p { margin: 0; color: var(--secondary); }
 .fileButton, .send-button { display: inline-grid; flex: 0 0 36px; place-items: center;
   width: 36px; height: 36px; padding: 0; }
 .fileButton { position: relative; border-color: transparent; color: var(--navy); }

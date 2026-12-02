@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { drawingUrl, request } from "../api/session";
 import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { markerHits, pointInView } from "./hitTest";
+import { dimensionSegments, markerHits, pointInView } from "./hitTest";
 
 export type Drawing = {
   auto_open?: boolean;
@@ -15,27 +15,33 @@ export type Dimension = {
   reference_options: string[];
 };
 export type DrawingMap = { sheet_version?: number; revision_id: string; width: number; height: number; dimensions: Dimension[] };
+export type DrawingMark =
+  | { kind: "dimension"; dimension: Dimension }
+  | { kind: "ambiguous"; dimensions: Dimension[] }
+  | { kind: "unmatched" };
+export type MarkedDrawing = { drawing: Drawing; mark: DrawingMark };
 
-export function DrawingView({ drawing, display = drawing, session, copy, onSelect }: {
+export function DrawingView({ drawing, display = drawing, session, copy, mark, onMark }: {
   drawing: Drawing; display?: Pick<Drawing, "drawing_id" | "mapping_id">;
-  session: string; copy: Copy; onSelect?: (dimension: Dimension) => void;
+  session: string; copy: Copy; mark?: DrawingMark; onMark: (mark: DrawingMark) => void;
 }) {
-  const [layout, setLayout] = useState<{ id: string; map: DrawingMap } | null>(null);
-  const map = layout?.id === display.mapping_id ? layout?.map : null;
-  const [focus, setFocus] = useState<string | null>(null);
+  const [layout, setLayout] = useState<{ id: string; map: DrawingMap; segments: ReturnType<typeof dimensionSegments> } | null>(null);
+  const activeLayout = layout?.id === display.mapping_id ? layout : null;
+  const focus = mark?.kind === "dimension" ? mark.dimension.dimension_id : null;
   const [zoom, setZoom] = useState(1);
   const [stroke, setStroke] = useState<DOMPoint[]>([]);
-  const [candidates, setCandidates] = useState<Dimension[]>([]);
-  const marking = useRef<DOMPoint[] | null>(null);
+  const marking = useRef<{ pointerId: number; points: DOMPoint[] } | null>(null);
   const [error, setError] = useState(false);
+  const svgUrl = drawingUrl(session, display.drawing_id);
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    request<DrawingMap>(`/sessions/${session}/artifacts/${display.mapping_id}`, {
-      signal: controller.signal,
-    }).then((model) => {
+    const options = { signal: controller.signal };
+    const sheet = fetch(svgUrl, options).then((response) => response.ok ? response.text() : "").catch(() => "");
+    const mapping = request<DrawingMap>(`/sessions/${session}/artifacts/${display.mapping_id}`, options);
+    Promise.all([mapping, sheet]).then(([model, source]) => {
       if (controller.signal.aborted) return;
-      setLayout({ id: display.mapping_id, map: model });
+      setLayout({ id: display.mapping_id, map: model, segments: dimensionSegments(source, model.dimensions) });
       if (!model.sheet_version && display.mapping_id === drawing.mapping_id && /^[a-f0-9]{32}$/.test(drawing.drawing_id)) {
         // Create a presentation of the same STEP. Selection still uses the approved map ID.
         void request(`/sessions/${session}/drawings/${drawing.drawing_id}/refresh`, {
@@ -44,17 +50,11 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
       }
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [display.mapping_id, drawing.mapping_id, drawing.drawing_id, session]);
+  }, [display.mapping_id, drawing.mapping_id, drawing.drawing_id, session, svgUrl]);
   if (error) return <p role="alert">{copy.actionError}</p>;
-  if (!map || map.revision_id !== drawing.revision_id) return <p>{copy.connect}</p>;
+  if (!activeLayout || activeLayout.map.revision_id !== drawing.revision_id) return <p>{copy.connect}</p>;
+  const { map, segments } = activeLayout;
 
-  function select(dimension: Dimension) {
-    setFocus(dimension.dimension_id);
-    setCandidates([]);
-    onSelect?.(dimension);
-  }
-
-  const svgUrl = drawingUrl(session, display.drawing_id);
   return <div className="drawing-view">
     <div className="drawing-toolbar">
       <button onClick={() => setZoom(1)}>{copy.fitDrawing}</button>
@@ -67,25 +67,36 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
       <svg viewBox={`0 0 ${map.width} ${map.height}`} style={{ width: `${zoom * 100}%` }}
         aria-label={copy.drawing}
         onPointerDown={(event) => {
-          if (event.button !== 0 || (event.target as Element).getAttribute("role") === "button") return;
+          if (event.button !== 0 || marking.current) return;
           const point = pointInView(event.currentTarget, event.clientX, event.clientY);
           if (!point) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          marking.current = [point];
+          marking.current = { pointerId: event.pointerId, points: [point] };
           setStroke([point]);
         }}
         onPointerMove={(event) => {
-          if (!marking.current) return;
+          if (marking.current?.pointerId !== event.pointerId) return;
           const point = pointInView(event.currentTarget, event.clientX, event.clientY);
-          if (point) { marking.current.push(point); setStroke([...marking.current]); }
+          if (point) { marking.current.points.push(point); setStroke([...marking.current.points]); }
         }}
-        onPointerCancel={() => { marking.current = null; setStroke([]); }}
-        onPointerUp={() => {
-          if (!marking.current || !map) return;
-          const hits = markerHits(marking.current, map.dimensions);
+        onLostPointerCapture={(event) => {
+          if (marking.current?.pointerId !== event.pointerId) return;
           marking.current = null;
-          if (hits.length === 1) select(hits[0]);
-          else setCandidates(hits);
+          setStroke([]);
+        }}
+        onPointerUp={(event) => {
+          if (marking.current?.pointerId !== event.pointerId) return;
+          const points = marking.current.points;
+          marking.current = null;
+          const point = pointInView(event.currentTarget, event.clientX, event.clientY);
+          if (point) points.push(point);
+          const matrix = event.currentTarget.getScreenCTM();
+          const scale = matrix && Math.hypot(matrix.a, matrix.b);
+          if (!scale) return;
+          const hits = markerHits(points, map.dimensions, segments, 8 / scale);
+          setStroke(points);
+          onMark(hits.length === 1 ? { kind: "dimension", dimension: hits[0] }
+            : hits.length ? { kind: "ambiguous", dimensions: hits } : { kind: "unmatched" });
         }}>
         <image href={svgUrl} width={map.width} height={map.height} />
         {map.dimensions.map((dimension) => {
@@ -95,22 +106,19 @@ export function DrawingView({ drawing, display = drawing, session, copy, onSelec
             aria-pressed={focus === dimension.dimension_id}
             fill={focus === dimension.dimension_id ? "#1a6ff033" : "transparent"}
             stroke={focus === dimension.dimension_id ? "#1a6ff0" : "transparent"}
-            tabIndex={0} onClick={() => select(dimension)}
+            tabIndex={0}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                select(dimension);
+                setStroke([]);
+                onMark({ kind: "dimension", dimension });
               }
             }} />;
         })}
-        <polyline points={stroke.map(({ x, y }) => `${x},${y}`).join(" ")}
-          fill="none" stroke="#1a6ff0" strokeWidth="2" pointerEvents="none" />
+        {(mark || marking.current) && <polyline points={stroke.map(({ x, y }) => `${x},${y}`).join(" ")}
+          fill="none" stroke={mark?.kind === "unmatched" && !marking.current ? "#9d2538" : "#1a6ff0"}
+          strokeWidth="2" pointerEvents="none" />}
       </svg>
     </div>
-    {candidates.length > 1 && <div className="actions">
-      {candidates.map((dimension) => <button key={dimension.dimension_id} onClick={() => select(dimension)}>
-        {dimensionLabel(dimension.label)} · {dimension.value_mm} mm
-      </button>)}
-    </div>}
   </div>;
 }

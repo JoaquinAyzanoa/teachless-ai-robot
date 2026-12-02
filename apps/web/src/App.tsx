@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { ApiError, command, post, request, type Locale, type ProgramSelection, type Robot, type Snapshot } from "./api/session";
 import type { EvidenceTarget } from "./evidence/PointGraph";
-import type { Dimension, Drawing } from "./drawing/DrawingView";
+import type { MarkedDrawing } from "./drawing/DrawingView";
 import { ChatPanel } from "./components/ChatPanel";
 import { Workspace } from "./components/Workspace";
 import { text } from "./i18n/text";
@@ -22,7 +22,9 @@ export function App() {
   const [sketchFocus, setSketchFocus] = useState<string | null>(null);
   const [evidence, setEvidence] = useState<{ target: EvidenceTarget; attachmentId?: string } | null>(null);
   const [simulation, setSimulation] = useState<{ id: string; attachmentId?: string }>();
-  const [dimension, setDimension] = useState<{ dimension: Dimension; drawing: Drawing; attachmentId?: string } | null>(null);
+  const [markedDrawing, setMarkedDrawing] = useState<(MarkedDrawing & {
+    attachmentId?: string; activeRevision: string | null;
+  }) | null>(null);
   const [state, dispatch] = useReducer(sessionReducer, initialState);
   const copy = text[locale];
   const validation = useMemo(() => validationHistory(state.events), [state.events]);
@@ -107,6 +109,8 @@ export function App() {
     if (updated) latestSelection = updated as ProgramSelection;
   }
   const attachment = latestAttachment(state.events);
+  const activeMark = markedDrawing && markedDrawing.attachmentId === attachment?.artifact_id &&
+    (markedDrawing.activeRevision === revision || markedDrawing.drawing.revision_id === revision) ? markedDrawing : null;
   function inspectSimulation(id?: string) {
     setSimulation(id ? { id, attachmentId: attachment?.artifact_id } : undefined);
     if (id) setEvidence(null);
@@ -149,12 +153,16 @@ export function App() {
       <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus}
         validation={validation} inspectSimulation={inspectSimulation}
         onEvidence={(target) => setEvidence({ target, attachmentId: attachment?.artifact_id })}
-        selected={dimension?.drawing.revision_id === revision && dimension?.attachmentId === attachment?.artifact_id ? dimension : null} />
+        marked={activeMark} onChooseDimension={(dimension) => setMarkedDrawing((current) => current && {
+          ...current, mark: { kind: "dimension", dimension },
+        })} onClearMark={() => setMarkedDrawing(null)} />
       <Workspace key={attachment?.artifact_id ?? "empty"} copy={copy} locale={locale} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
         validation={validation} cellVersion={cellVersion} selectedBatch={simulation?.attachmentId === attachment?.artifact_id ? simulation?.id : undefined}
         inspectSimulation={inspectSimulation}
         evidence={evidence?.attachmentId === attachment?.artifact_id ? evidence?.target ?? null : null} closeEvidence={() => setEvidence(null)}
-        onDimension={(drawing, dimension) => setDimension({ drawing, dimension, attachmentId: attachment?.artifact_id })} />
+        marked={activeMark} onMark={(drawing) => setMarkedDrawing({
+          ...drawing, activeRevision: revision, attachmentId: attachment?.artifact_id,
+        })} />
     </main> : <main className="startup">
       {error ? <>
         <p role="alert">{copy.actionError}</p>
