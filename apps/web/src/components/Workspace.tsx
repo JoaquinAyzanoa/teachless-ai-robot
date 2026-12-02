@@ -219,7 +219,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
           {variant && <p>{dimensionLabel(variant.label)} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}
             mark={marked?.drawing.drawing_id === drawing.drawing_id ? marked.mark : undefined}
-            onMark={(mark) => onMark({ drawing, mark })} />
+            onMark={(mark) => onMark({ drawing: { ...drawing, mapping_id: displayDrawing?.mapping_id ?? drawing.mapping_id }, mark })} />
         </>
         : comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />
         : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>

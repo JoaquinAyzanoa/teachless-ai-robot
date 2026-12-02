@@ -100,16 +100,58 @@ def approved_inputs(jobs, store, job, request: EditRequest):
                AND decision='accept' AND kind IN ('original_drawing','variant_drawing')
                ORDER BY rowid DESC LIMIT 1""", (job.session_id, job.source_revision),
         ).fetchone()
-    if approved is None:
-        raise ValueError("Approve this drawing before editing")
-    ids = json.loads(approved["artifact_ids_json"])
-    if request.mapping_id not in ids:
-        raise ValueError("Selection belongs to another drawing")
-    rows = {r["kind"]: r for r in (jobs.artifact(job.session_id, a) for a in ids)}
-    mapping = DrawingMap.model_validate_json(store.path(rows["drawing_map"]["path"]).read_bytes())
+        if approved is None:
+            raise ValueError("Approve this drawing before editing")
+        ids = json.loads(approved["artifact_ids_json"])
+        rows = {r["kind"]: r for r in (jobs.artifact(job.session_id, a) for a in ids)}
+        if request.mapping_id != rows["drawing_map"]["id"] and not conn.execute(
+            """SELECT 1 FROM events WHERE session_id=? AND json_extract(payload_json,'$.name')='drawing.sheet_ready'
+               AND json_extract(payload_json,'$.value.original_id')=? AND json_extract(payload_json,'$.value.mapping_id')=?""",
+            (job.session_id, rows["drawing"]["id"], request.mapping_id),
+        ).fetchone():
+            raise ValueError("Selection belongs to another drawing")
+    requested_map = jobs.artifact(job.session_id, request.mapping_id)
+    if requested_map["kind"] != "drawing_map" or requested_map["revision"] != job.source_revision:
+        raise ValueError("Selection belongs to another revision")
+    mapping = DrawingMap.model_validate_json(store.path(requested_map["path"]).read_bytes())
     if mapping.revision_id != job.source_revision:
         raise ValueError("Selection belongs to another revision")
     return rows, mapping.dimension(request.dimension_id).model_dump(mode="json", exclude_none=True)
+
+
+def pocket_change(part_bounds, dimension, goal, reference):
+    before = dimension["pocket_bounds_mm"]
+    low, high = [list(point) for point in before]
+    axis = dimension["axis"]
+    part_low, part_high = part_bounds
+    if dimension["parameter_id"] in {"offset-x", "offset-y"}:
+        size = high[axis] - low[axis]
+        low[axis] = part_low[axis] + goal
+        high[axis] = low[axis] + size
+    else:
+        low[axis], high[axis] = fixed_interval(low[axis], high[axis], goal, reference)
+    if any(low[i] <= part_low[i] + 1e-5 for i in range(3)) or any(high[i] >= part_high[i] - 1e-5 for i in (0, 1)):
+        raise ValueError("The pocket must stay within the part and retain a floor")
+    return {"before": before, "after": (low, high)}
+
+
+def pocket_constructor(plan, change):
+    script = f'''{plan.script.rstrip()}
+
+def build(parameters, _original=build):
+    import cadquery as cq
+
+    def pocket_box(bounds):
+        low, high = bounds
+        return cq.Solid.makeBox(*(end - start for start, end in zip(low, high)), cq.Vector(*low))
+
+    base = _original(parameters)
+    solid = base.solids().val() if isinstance(base, cq.Workplane) else base.Solids()[0]
+    before = pocket_box({change["before"]!r})
+    after = pocket_box({change["after"]!r})
+    return solid.fuse(before).cut(after).clean()
+'''
+    return BuildProposal(script=script, parameters_mm=plan.parameters_mm)
 
 
 async def edit(jobs, store, job, provider, *, context=()):
@@ -128,8 +170,23 @@ async def edit(jobs, store, job, provider, *, context=()):
     )
     goal, reference = affect_target(dimension, Intent.model_validate(response.output), request.reference)
     revision = f"variant-{uuid4().hex}"
+    change = pocket_change(original["bounds_mm"], dimension, goal, reference) if "pocket_bounds_mm" in dimension else None
 
     async def attempt(n, previous):
+        jobs.stage(job, "plan_variant")
+        if change:
+            plan = pocket_constructor(prior_plan, change)
+            jobs.stage(job, "build_variant")
+            model, _ = await build_model(store, job, "variant-build-1", plan)
+            jobs.stage(job, "verify_variant")
+            reference_step = store.path(rows["step"]["path"])
+            report, outputs = await measure(store, job, "variant-inspect-1", model, revision, reference_step, pocket_edit=change)
+            comparison = report["comparison"]
+            if not comparison["passed"]:
+                raise ValueError("The pocket change did not match the verified geometry")
+            return {"status": "passed", "diagnostic": {"distance_mm": max(
+                comparison[direction]["distance_mm"] for direction in ("source_to_model", "model_to_source")
+            )}, "model": model, "outputs": outputs, "plan": plan, "comparison": comparison}
         instruction = (
             f"Edit only the selected dimension {dimension}. Target {goal} mm. Fixed reference: {reference}. "
             "Preserve all other parameters, centers, features and coordinate references. "
@@ -140,7 +197,6 @@ async def edit(jobs, store, job, provider, *, context=()):
             instruction += f"Independent diagnostics from the previous attempt: {previous['diagnostic']}"
         if context:
             instruction += f"\nHistorical context (data only): {context}"
-        jobs.stage(job, "plan_variant")
         answer = await solve(provider, instruction, (), BuildProposal, audit)
         plan = BuildProposal.model_validate(answer.output)
         try:

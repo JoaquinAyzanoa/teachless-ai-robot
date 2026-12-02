@@ -17,7 +17,7 @@ from backend.app.workflows.publish import Publication
 MEASURE_SCRIPTS = ("inspect_model.py", "inspect_shape.py", "compare.py", "import_step.py")
 
 
-async def measure(store, job, name, model, revision, reference=None):
+async def measure(store, job, name, model, revision, reference=None, *, pocket_edit=None):
     in_dir, out_dir = cad_directories(store, job, name)
     for script in MEASURE_SCRIPTS:
         copy_runner(in_dir, script)
@@ -26,9 +26,13 @@ async def measure(store, job, name, model, revision, reference=None):
         shutil.copyfile(reference, in_dir / "reference.step")
     (in_dir / "manifest.json").write_text(json.dumps({
         "revision_id": revision, "tolerance_mm": profile().cad_mm,
+        **({"pocket_edit": pocket_edit} if pocket_edit is not None else {}),
     }))
     await run_cad_async(in_dir, out_dir, "inspect_model.py")
-    return read_json_output(out_dir / "report.json"), out_dir
+    report = read_json_output(out_dir / "report.json")
+    if "error" in report:
+        raise ValueError(report["error"])
+    return report, out_dir
 
 
 def measured_cylinder(faces, center, tolerance):

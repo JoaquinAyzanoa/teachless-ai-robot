@@ -9,7 +9,7 @@ from backend.app.infra.settings import ROOT
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
 from backend.app.storage.jobs import Jobs
-from backend.app.workflows.edit_selection import Intent, affect_target, edit, verify_variant
+from backend.app.workflows.edit_selection import Intent, affect_target, edit, pocket_change, verify_variant
 from backend.app.workflows.publish import Publication, publish
 from backend.app.agents.cad.reconstruct import measure
 from backend.app.tools.drawing import generate_drawing
@@ -27,6 +27,20 @@ def test_length_changes_from_the_chosen_reference_only():
     assert (value, reference) == (120, "min")
     assert verify_variant(old, variant, selected, value, reference) == []
     assert verify_variant(old, variant, selected, value, "center")
+
+
+@pytest.mark.parametrize(("parameter", "axis", "value", "reference", "expected"), [
+    ("length", 0, 20, "min", ([28, 15, 12], [48, 25, 16])),
+    ("width", 1, 12, "center", ([28, 14, 12], [46, 26, 16])),
+    ("depth", 2, 6, "max", ([28, 15, 10], [46, 25, 16])),
+    ("offset-x", 0, 32, "min", ([32, 15, 12], [50, 25, 16])),
+    ("offset-y", 1, 17, "min", ([28, 17, 12], [46, 27, 16])),
+])
+def test_pocket_dimensions_apply_their_own_axis_and_datum(parameter, axis, value, reference, expected):
+    before = ((28, 15, 12), (46, 25, 16))
+    result = pocket_change(([0, 0, 0], [78, 40, 16]),
+                           {"pocket_bounds_mm": before, "parameter_id": parameter, "axis": axis}, value, reference)
+    assert result == {"before": before, "after": expected}
 
 
 def test_regeneration_changes_only_the_marked_hole(tmp_path):

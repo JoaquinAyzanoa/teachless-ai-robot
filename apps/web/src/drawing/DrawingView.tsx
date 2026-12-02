@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { drawingUrl, request } from "../api/session";
 import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { dimensionSegments, markerHits, pointInView } from "./hitTest";
+import { dimensionSegments, HIGHLIGHTER_WIDTH, markerHits, pointInView, type SelectionSegment } from "./hitTest";
 
 export type Drawing = {
   auto_open?: boolean;
@@ -13,6 +13,7 @@ export type Dimension = {
   dimension_id: string; feature_id: string; parameter_id: string; view_id: string;
   label: string; value_mm: number; hit_box: [number, number, number, number];
   reference_options: string[];
+  selection_segments?: SelectionSegment[];
 };
 export type DrawingMap = { sheet_version?: number; revision_id: string; width: number; height: number; dimensions: Dimension[] };
 export type DrawingMark =
@@ -42,8 +43,7 @@ export function DrawingView({ drawing, display = drawing, session, copy, mark, o
     Promise.all([mapping, sheet]).then(([model, source]) => {
       if (controller.signal.aborted) return;
       setLayout({ id: display.mapping_id, map: model, segments: dimensionSegments(source, model.dimensions) });
-      if (!model.sheet_version && display.mapping_id === drawing.mapping_id && /^[a-f0-9]{32}$/.test(drawing.drawing_id)) {
-        // Create a presentation of the same STEP. Selection still uses the approved map ID.
+      if (model.sheet_version !== 2 && display.mapping_id === drawing.mapping_id && /^[a-f0-9]{32}$/.test(drawing.drawing_id)) {
         void request(`/sessions/${session}/drawings/${drawing.drawing_id}/refresh`, {
           method: "POST",
         }).catch(() => undefined);
@@ -93,7 +93,7 @@ export function DrawingView({ drawing, display = drawing, session, copy, mark, o
           const matrix = event.currentTarget.getScreenCTM();
           const scale = matrix && Math.hypot(matrix.a, matrix.b);
           if (!scale) return;
-          const hits = markerHits(points, map.dimensions, segments, 8 / scale);
+          const hits = markerHits(points, map.dimensions, segments, HIGHLIGHTER_WIDTH / (2 * scale));
           setStroke(points);
           onMark(hits.length === 1 ? { kind: "dimension", dimension: hits[0] }
             : hits.length ? { kind: "ambiguous", dimensions: hits } : { kind: "unmatched" });
@@ -115,9 +115,11 @@ export function DrawingView({ drawing, display = drawing, session, copy, mark, o
               }
             }} />;
         })}
-        {(mark || marking.current) && <polyline points={stroke.map(({ x, y }) => `${x},${y}`).join(" ")}
-          fill="none" stroke={mark?.kind === "unmatched" && !marking.current ? "#9d2538" : "#1a6ff0"}
-          strokeWidth="2" pointerEvents="none" />}
+        {stroke.length > 1 && (mark || marking.current) && <polyline className="drawing-highlighter"
+          points={stroke.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none"
+          stroke={mark?.kind === "unmatched" && !marking.current ? "#db5a6c" : "#f6b900"}
+          strokeWidth={HIGHLIGHTER_WIDTH} strokeOpacity=".42" vectorEffect="non-scaling-stroke"
+          strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />}
       </svg>
     </div>
   </div>;

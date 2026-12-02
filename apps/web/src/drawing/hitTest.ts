@@ -1,7 +1,8 @@
 import type { Dimension } from "./DrawingView";
 
 type Point = readonly [number, number];
-type Segment = readonly [Point, Point];
+export type SelectionSegment = readonly [Point, Point];
+export const HIGHLIGHTER_WIDTH = 18;
 type Stroke = ReadonlyArray<Pick<DOMPoint, "x" | "y">>;
 
 const projectedAxes: Record<string, readonly string[]> = {
@@ -14,7 +15,7 @@ export function pointInView(group: SVGGraphicsElement, clientX: number, clientY:
   return new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
-function svgLine(element: Element): Segment | undefined {
+function svgLine(element: Element): SelectionSegment | undefined {
   const attributes = ["x1", "y1", "x2", "y2"].map((name) => element.getAttribute(name));
   if (attributes.some((value) => value === null || !Number.isFinite(Number(value)))) return;
   const [x1, y1, x2, y2] = attributes.map(Number);
@@ -39,7 +40,8 @@ export function dimensionSegments(svg: string, dimensions: Dimension[]) {
   return new Map(dimensions.map((dimension) => {
     const group = sheet.getElementById(dimension.dimension_id);
     const lines = [...(group?.querySelectorAll("line.dimension-line, line.extension-line") ?? [])];
-    const segments = lines.flatMap((line) => { const segment = svgLine(line); return segment ? [segment] : []; });
+    const segments = [...(dimension.selection_segments ?? []),
+      ...lines.flatMap((line) => { const segment = svgLine(line); return segment ? [segment] : []; })];
     const anchors = lines.filter((line) => line.classList.contains("extension-line")).map(svgLine);
     const axis = projectedAxes[dimension.view_id]?.indexOf(dimension.parameter_id) ?? -1;
     if (dimension.feature_id === "body" && axis >= 0 && anchors.length === 2 && anchors[0] && anchors[1]) {
@@ -62,14 +64,14 @@ export function dimensionSegments(svg: string, dimensions: Dimension[]) {
   }));
 }
 
-function segmentDistance(x: number, y: number, [[ax, ay], [bx, by]]: Segment) {
+function segmentDistance(x: number, y: number, [[ax, ay], [bx, by]]: SelectionSegment) {
   const dx = bx - ax, dy = by - ay;
   const lengthSquared = dx * dx + dy * dy;
   const t = lengthSquared ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lengthSquared)) : 0;
   return Math.hypot(x - ax - t * dx, y - ay - t * dy);
 }
 
-export function markerHits(points: Stroke, dimensions: Dimension[], segments: ReadonlyMap<string, Segment[]>, radius: number) {
+export function markerHits(points: Stroke, dimensions: Dimension[], segments: ReadonlyMap<string, SelectionSegment[]>, radius: number) {
   const samples = points.flatMap(({ x, y }, i) => {
     if (i === 0) return [[x, y]];
     const previous = points[i - 1];
@@ -81,7 +83,7 @@ export function markerHits(points: Stroke, dimensions: Dimension[], segments: Re
     const [x, y, w, h] = dimension.hit_box;
     const lines = segments.get(dimension.dimension_id) ?? [];
     const score = samples.reduce((sum, [px, py]) => sum + Number(
-      (px >= x && px <= x + w && py >= y && py <= y + h) ||
+      Math.hypot(Math.max(x - px, 0, px - x - w), Math.max(y - py, 0, py - y - h)) <= radius ||
       lines.some((segment) => segmentDistance(px, py, segment) <= radius),
     ), 0);
     return { dimension, score };

@@ -127,7 +127,7 @@ def command(session_id: str, value: Command):
                     raise ValueError("Approve the original drawing before editing")
                 request = EditRequest.model_validate(value.payload)
                 row = jobs.artifact(session_id, request.mapping_id)
-                if row["revision"] != value.revision_id:
+                if row["kind"] != "drawing_map" or row["revision"] != value.revision_id:
                     raise Conflict("Selection belongs to another drawing revision")
                 payload = request.model_dump(mode="json")
             case "answer_fields":

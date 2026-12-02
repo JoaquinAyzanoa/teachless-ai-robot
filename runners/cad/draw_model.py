@@ -175,41 +175,65 @@ def top_pockets(solid, lo, hi):
 
 def annotate_pockets(group, solid, lo, hi, screen, plan_paths):
     plan_vertices = {tuple(round(value, 4) for value in p) for path in plan_paths for p in path}
-    pockets = list(top_pockets(solid, lo, hi))
+    top_vertices = {(round(p.x, 4), round(p.y, 4)) for p in (vertex.Center() for vertex in solid.Vertices())
+                    if math.isclose(p.z, hi[2], abs_tol=1e-4)}
+    pockets = sorted(top_pockets(solid, lo, hi), key=lambda box: (box.xmin, box.ymin, box.zmax))
+    dimensions = []
     for index, box in enumerate(pockets, 1):
         corners = [(box.xmin, box.ymin), (box.xmax, box.ymin),
                    (box.xmax, box.ymax), (box.xmin, box.ymax)]
-        if any(tuple(round(value, 4) for value in corner) not in plan_vertices for corner in corners):
+        if any(tuple(round(value, 4) for value in corner) not in plan_vertices & top_vertices for corner in corners):
             continue
-        a, b, c, _ = map(screen, corners)
-        prefix = f"note-pocket-{index}"
-        draw_dimension(group, f"{prefix}-length", number(box.xlen), a, b, a[1] + 25,
-                       title=f"Pocket length {number(box.xlen)} mm")
-        draw_dimension(group, f"{prefix}-width", number(box.ylen), b, c, b[0] + 25, vertical=True,
-                       title=f"Pocket width {number(box.ylen)} mm")
+        depth = hi[2] - box.zmax
+        bounds = ((box.xmin, box.ymin, box.zmax), (box.xmax, box.ymax, hi[2]))
+        cavity = cq.Solid.makeBox(box.xlen, box.ylen, depth, cq.Vector(*bounds[0]))
+        if solid.intersect(cavity).Volume() > 1e-5:
+            continue
+        a, b, c, d = map(screen, corners)
+        feature = f"pocket-{index}"
 
-        # A depth note is valid when the four top rim corners exist at the same elevation.
-        top_vertices = {(round(p.x, 4), round(p.y, 4)) for p in (vertex.Center() for vertex in solid.Vertices())
-                        if math.isclose(p.z, hi[2], abs_tol=1e-4)}
-        if any(tuple(round(value, 4) for value in corner) not in top_vertices for corner in corners):
-            continue
+        def dimension(parameter, label, value, axis, anchors, references, segments=()):
+            data = {
+                "dimension_id": f"dim-{feature}-{parameter}", "feature_id": feature, "parameter_id": parameter,
+                "label": f"Pocket {index} {label}", "view_id": "top", "value_mm": value, "axis": axis,
+                "anchors_mm": anchors, "projected_anchors": [point[:2] for point in anchors],
+                "reference_options": references, "pocket_bounds_mm": bounds, "selection_segments": segments,
+            }
+            dimensions.append(data)
+            return data
+
+        def linear(parameter, label, value, axis, anchors, start, end, ordinate, references, segments=()):
+            item = dimension(parameter, label, value, axis, anchors, references, segments)
+            item["hit_box"] = draw_dimension(group, item["dimension_id"], number(value), start, end, ordinate,
+                                              vertical=axis == 1, title=f"{item['label']} {number(value)} mm")
+
+        def rim(corner):
+            return (*corner, hi[2])
+
+        span_refs = ["min", "max", "center"]
+        linear("length", "length", box.xlen, 0, (rim(corners[0]), rim(corners[1])), a, b,
+               a[1] + 25, span_refs, ((a, b), (d, c)))
+        linear("width", "width", box.ylen, 1, (rim(corners[1]), rim(corners[2])), b, c,
+               b[0] + 25, span_refs, ((a, d), (b, c)))
         outer = [(lo[0], lo[1]), (lo[0], hi[1]), (hi[0], lo[1]), (hi[0], hi[1])]
         if len(pockets) == 1 and all(tuple(round(v, 4) for v in point) in top_vertices for point in outer):
             left_top, right_bottom = map(screen, (outer[1], outer[2]))
-            draw_dimension(group, f"{prefix}-offset-x", number(box.xmin - lo[0]), left_top,
-                           screen((box.xmin, box.ymax)), left_top[1] - 18,
-                           title="Pocket position from left face")
-            draw_dimension(group, f"{prefix}-offset-y", number(box.ymin - lo[1]), right_bottom,
-                           b, right_bottom[0] + 30, vertical=True,
-                           title="Pocket position from front face")
+            linear("offset-x", "offset from left face", box.xmin - lo[0], 0,
+                   (rim(outer[1]), rim(corners[3])), left_top, d, left_top[1] - 18, ["min"])
+            linear("offset-y", "offset from front face", box.ymin - lo[1], 1,
+                   (rim(outer[2]), rim(corners[1])), right_bottom, b, right_bottom[0] + 30, ["min"])
 
-        depth = number(hi[2] - box.zmax)
         target = ((c[0] + a[0]) / 2, c[1])
         bend = (target[0] + 24, target[1] - 25)
-        line(group, target, bend, stroke=DIMENSION, stroke_width=.85)
-        arrow(group, target, (-.69, .72))
-        lettering(group, f"{depth} DEEP", bend[0] + 4, bend[1], fill=DIMENSION,
+        item = dimension("depth", "depth", depth, 2, (bounds[0], rim(corners[0])), ["max"], ((target, bend),))
+        note = elem(group, "g", id=item["dimension_id"])
+        line(note, target, bend, stroke=DIMENSION, stroke_width=.85)
+        arrow(note, target, (-.69, .72))
+        label = f"{number(depth)} DEEP"
+        lettering(note, label, bend[0] + 4, bend[1], fill=DIMENSION,
                   font_size=14, stroke="#fff", stroke_width=3, paint_order="stroke")
+        item["hit_box"] = [bend[0] + 1, bend[1] - 17, max(28, len(label) * 9), 23]
+    return dimensions
 
 
 def section_axes(axis):
@@ -411,7 +435,7 @@ def drawing_sheet(solid, revision):
                 vertical=vertical, title=f"{dimension['label']} {value} mm",
             )
         if view == "top":
-            annotate_pockets(group, solid, lo, hi, screen, visible)
+            dimensions.extend(annotate_pockets(group, solid, lo, hi, screen, visible))
             for index, face in enumerate(cylinders, 1):
                 draw_cut_line(group, face, index, screen, lo, hi)
         view_caption(group, view.upper(), locations[view][0] + (width if view == "right" else length) * scale / 2,
@@ -434,7 +458,7 @@ def drawing_sheet(solid, revision):
         elem(svg, "view", id=f"inspect-{dimension['dimension_id']}",
              viewBox=f"{max(0, x + w / 2 - region_width / 2)} {max(0, y + h / 2 - region_height / 2)} "
                      f"{region_width} {region_height}")
-    return svg, {"revision_id": revision, "sheet_version": 1,
+    return svg, {"revision_id": revision, "sheet_version": 2,
                  "width": PAGE_WIDTH, "height": height, "dimensions": dimensions}
 
 

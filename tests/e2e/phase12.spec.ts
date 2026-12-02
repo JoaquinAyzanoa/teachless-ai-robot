@@ -150,3 +150,52 @@ test("the pending variant opens its own 3D mesh", async ({ page }) => {
   await expect(page.locator('[title*="variant-r2"]')).toHaveCount(0);
   await expect(page.locator("canvas[aria-label='3D part']")).toBeVisible();
 });
+
+test("the highlighter binds the left pocket wall and submits the editable map on a refreshed sheet", async ({ page }) => {
+  const events = [
+    { type: "CUSTOM", name: "artifact.uploaded", value: { artifact_id: "part", revision_id: "source", kind: "step", filename: "piece.step" } },
+    { type: "CUSTOM", name: "drawing.ready", value: { source_id: "part", revision_id: "r1", mapping_id: "old-map",
+      drawing_id: "old-sheet", auto_open: true, requested_in_chat: true } },
+    { type: "CUSTOM", name: "drawing.sheet_ready", value: { original_id: "old-sheet", drawing_id: "fresh-sheet", mapping_id: "fresh-map" } },
+  ];
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...snapshot, active_revision: "r1", last_seq: events.length,
+      events: events.map((event, index) => ({ seq: index + 1, event })) } });
+  });
+  await page.route("**/artifacts/fresh-map", (route) => route.fulfill({ json: {
+    width: 300, height: 180, revision_id: "r1", sheet_version: 2,
+    dimensions: [{ dimension_id: "dim-pocket-1-width", feature_id: "pocket-1", parameter_id: "width", view_id: "top",
+      label: "Pocket 1 width", value_mm: 10, hit_box: [155, 65, 24, 18], reference_options: ["min", "max", "center"],
+      selection_segments: [[[90, 50], [90, 100]], [[145, 50], [145, 100]]] }],
+  } }));
+  await page.route(/\/artifacts\/fresh-sheet\?presentation=true$/, (route) => route.fulfill({ contentType: "image/svg+xml", body: `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 180"><rect x="90" y="50" width="55" height="50" fill="none" stroke="black"/></svg>` }));
+  let submitted: unknown;
+  await page.route("**/commands", (route) => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: { job_id: "test" } });
+  });
+  await page.goto("/");
+  const drawing = page.getByRole("img", { name: "Dimensioned drawing" });
+  const width = drawing.getByRole("button", { name: "Pocket 1 width 10 mm" });
+  await expect(width).toBeVisible();
+  await page.getByRole("button", { name: "+", exact: true }).click();
+  const [a, b] = await drawing.evaluate((svg: SVGSVGElement) => [54, 95].map((y) => {
+    const p = new DOMPoint(90, y).matrixTransform(svg.getScreenCTM()!);
+    return { x: p.x - 6, y: p.y };
+  }));
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 10 });
+  await page.mouse.up();
+  await expect(drawing.locator(".drawing-highlighter")).toHaveAttribute("vector-effect", "non-scaling-stroke");
+  await expect(width).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Pocket 1 width · 10 mm", { exact: true })).toBeVisible();
+  await page.getByLabel("Fixed reference").selectOption("min");
+  const message = page.getByRole("textbox", { name: "Describe the part change…" });
+  await message.fill("Cámbialo a 12 mm");
+  await message.press("Enter");
+  await expect.poll(() => submitted).toMatchObject({ kind: "edit_parameter", revision_id: "r1",
+    payload: { mapping_id: "fresh-map", dimension_id: "dim-pocket-1-width", reference: "min" } });
+});

@@ -97,7 +97,7 @@ def refresh_drawing(session_id: str, drawing_id: str):
         row = jobs.artifact(session_id, drawing_id)
         if row["kind"] != "drawing":
             raise KeyError(drawing_id)
-        job_id = jobs.submit(session_id, f"drawing-sheet:1:{drawing_id}", "redraw_sheet",
+        job_id = jobs.submit(session_id, f"drawing-sheet:2:{drawing_id}", "redraw_sheet",
                              {"artifact_id": drawing_id}, None)
         return {"job_id": job_id}
     except KeyError as error:

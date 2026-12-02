@@ -20,11 +20,13 @@ class DrawingDimension(Contract):
     face_id: Identifier | None = None
     center_mm: Vector | None = None
     axis_vector: Vector | None = None
+    pocket_bounds_mm: tuple[Vector, Vector] | None = None
+    selection_segments: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = ()
 
 
 class DrawingMap(Contract):
     revision_id: Identifier
-    sheet_version: Literal[1] | None = None
+    sheet_version: Literal[1, 2] | None = None
     width: PositiveFloat
     height: PositiveFloat
     dimensions: tuple[DrawingDimension, ...]

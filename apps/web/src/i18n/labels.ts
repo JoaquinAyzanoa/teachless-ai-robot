@@ -74,6 +74,8 @@ export function geometryReason(reason: string, copy: Copy) {
 }
 
 export function operationError(message: string, copy: Copy) {
+  if (message.includes("pocket must stay within the part")) return copy.pocketBoundsError;
+  if (message.includes("pocket would cross another feature")) return copy.pocketIntersectionError;
   if (message.includes("Upload an individual STEP")) return copy.singlePartStep;
   if (message.includes("Claude")) return copy.modelUnavailable;
   if (/^(Invalid STEP file|STEP contains an invalid solid|Could not import the STEP)/.test(message)) return copy.invalidStep;
