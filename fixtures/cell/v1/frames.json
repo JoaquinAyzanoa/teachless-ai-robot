@@ -1,0 +1,62 @@
+[
+  {
+    "parent": "cell",
+    "child": "tray-A",
+    "xyz_mm": [
+      380,
+      -265,
+      24
+    ],
+    "xyzw": [
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  {
+    "parent": "cell",
+    "child": "tray-B",
+    "xyz_mm": [
+      410,
+      -130,
+      24
+    ],
+    "xyzw": [
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  {
+    "parent": "cell",
+    "child": "seat",
+    "xyz_mm": [
+      400,
+      200,
+      46
+    ],
+    "xyzw": [
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  {
+    "parent": "cell",
+    "child": "base",
+    "xyz_mm": [
+      0,
+      0,
+      0
+    ],
+    "xyzw": [
+      0,
+      0,
+      0,
+      1
+    ]
+  }
+]

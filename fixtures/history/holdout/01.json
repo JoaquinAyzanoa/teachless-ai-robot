@@ -1,0 +1,20 @@
+{
+  "program_id": "hist-holdout-1",
+  "revision": "r1",
+  "cell_version": "cell-v1",
+  "measurements": {
+    "part.length": 90,
+    "part.height": 25
+  },
+  "points": {
+    "grasp.x": {
+      "value_mm": 45.0,
+      "frame": "part"
+    },
+    "tray_approach.z": {
+      "value_mm": 60,
+      "frame": "tray"
+    }
+  },
+  "context": "Standard tray"
+}

@@ -1,0 +1,16 @@
+{
+  "id":"reference-pick-place","revision":"r1",
+  "actions":[
+    {"id":"safe","kind":"move_joint","target":"safe"},
+    {"id":"open","kind":"open_gripper"},
+    {"id":"approach","kind":"move_joint","target":"tray_approach"},
+    {"id":"lower","kind":"move_linear","target":"grasp"},
+    {"id":"close","kind":"close_gripper"},
+    {"id":"lift","kind":"move_linear","target":"tray_approach"},
+    {"id":"transfer","kind":"move_joint","target":"seat_approach"},
+    {"id":"lower-seat","kind":"move_linear","target":"seat"},
+    {"id":"release","kind":"open_gripper"},
+    {"id":"withdraw","kind":"move_linear","target":"seat_approach"},
+    {"id":"return","kind":"move_joint","target":"safe"}
+  ]
+}

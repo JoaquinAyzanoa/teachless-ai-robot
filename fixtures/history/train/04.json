@@ -1,0 +1,20 @@
+{
+  "program_id": "hist-train-4",
+  "revision": "r1",
+  "cell_version": "cell-v1",
+  "measurements": {
+    "part.length": 100,
+    "part.height": 22
+  },
+  "points": {
+    "grasp.x": {
+      "value_mm": 50.0,
+      "frame": "part"
+    },
+    "tray_approach.z": {
+      "value_mm": 57,
+      "frame": "tray"
+    }
+  },
+  "context": "Standard tray"
+}

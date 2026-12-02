@@ -16,4 +16,5 @@ esac
 uv pip install --target runners/cad/.python-packages --python-version 3.11 \
     --python-platform "$cad_platform" --only-binary :all: -r runners/cad/requirements.txt
 podman build -t teachless-cad:local runners/cad
+./scripts/setup-models
 uv run --frozen python -m backend.app.infra.preflight

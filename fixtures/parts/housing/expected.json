@@ -1,0 +1,12 @@
+{
+  "length_mm":100,
+  "width_mm":40,
+  "height_mm":16,
+  "fixed_face":"x-min",
+  "grasp_faces":["y-min","y-max"],
+  "support_faces":["z-min","y-min","y-max"],
+  "holes":[{"id":"hole-left","center_mm":[25,20,0],"diameter_mm":8},
+           {"id":"hole-right","center_mm":[75,20,0],"diameter_mm":8}],
+  "nominal_center_x_mm":50,
+  "after_20mm_center_x_mm":60
+}

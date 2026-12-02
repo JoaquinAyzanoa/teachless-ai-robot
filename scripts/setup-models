@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+revision="$(cat fixtures/cell/v1/menagerie-revision)"
+if [ -f data/menagerie/revision ] && [ "$(cat data/menagerie/revision)" = "$revision" ]; then
+    exit 0
+fi
+model_checkout="$(mktemp -d)"
+trap 'rm -rf "$model_checkout"' EXIT
+git init -q "$model_checkout"
+git -C "$model_checkout" remote add origin https://github.com/google-deepmind/mujoco_menagerie.git
+git -C "$model_checkout" sparse-checkout set universal_robots_ur5e robotiq_2f85
+git -C "$model_checkout" fetch --filter=blob:none --depth=1 origin "$revision"
+git -C "$model_checkout" checkout --detach FETCH_HEAD
+mkdir -p data/menagerie
+cp -R "$model_checkout/universal_robots_ur5e" "$model_checkout/robotiq_2f85" data/menagerie/
+printf '%s\n' "$revision" > data/menagerie/revision
