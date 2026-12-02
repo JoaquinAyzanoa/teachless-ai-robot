@@ -4,16 +4,13 @@ import { dimensionLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings, unattendedDrawings } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
-import { ScenarioGrid, type Batch } from "../simulation/ScenarioGrid";
+import { ScenarioGrid, type Batch, type Result } from "../simulation/ScenarioGrid";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { DrawingView, type Dimension, type Drawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
-import type { ConfirmedGrasp, GraspBinding } from "../viewer/GraspReview";
 
-const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 const PointGraph = lazy(() => import("../evidence/PointGraph").then(({ PointGraph }) => ({ default: PointGraph })));
-const GraspReview = lazy(() => import("../viewer/GraspReview").then(({ GraspReview }) => ({ default: GraspReview })));
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
 
 function latestJobEvent(events: SessionEvent[], operation: string, artifactId: string | undefined) {
@@ -62,30 +59,42 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const [refreshJob, setRefreshJob] = useState<string>();
   const [refreshError, setRefreshError] = useState<string>();
   const [showScenarios, setShowScenarios] = useState(false);
-  const [editingGrasp, setEditingGrasp] = useState<string | null>(null);
 
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
   const reconstruction = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "cad.reconstructed"))
     .find((value) => resultIsForAttachment(value) && !unattended.has(value.revision_id)) : undefined) as Reconstruction | undefined;
-  const original = showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "trajectory.ready"))
-    .find(resultIsForAttachment) : undefined;
+  const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
+  const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
+    .reverse().find((value) => value?.source_id && value.source_id === drawingSource &&
+      !unattended.has(value.revision_id)) as Drawing | undefined;
+  const reference = showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "reference.simulated"))
+    .find((value) => resultIsForAttachment(value) &&
+      (step || value.revision_id === originalDrawing?.revision_id)) as { results: Result[] } | undefined : undefined;
+  const referenceProgress = [...attachmentEvents].reverse().map(({ event }) => custom(event, "reference.simulating"))
+    .find(resultIsForAttachment) as { finished: number } | undefined;
+  const referenceJob = step
+    ? latestJobEvent(events, "prepare_step_simulation", attachment?.artifact_id)
+    : originalDrawing && latestJobEvent(events, "simulate_reference", originalDrawing.mesh_id);
+  const referenceRunning = referenceJob?.type === "RUN_STARTED" || referenceJob?.type === "CUSTOM";
   const refreshFailure = refreshError || (refreshJob && [...events].reverse().find(({ event }) =>
-    (event.metadata as { jobId?: string } | undefined)?.jobId === refreshJob && event.type === "RUN_ERROR")
-    ? copy.actionError : undefined);
+    (event.metadata as { jobId?: string } | undefined)?.jobId === refreshJob && event.type === "RUN_ERROR"));
 
   async function toggleOriginal() {
-    if (!original) return;
+    if (!attachment) return;
     if (playingOriginal) {
       setPlayingOriginal(false);
       return;
     }
     setPlayingOriginal(true);
-    if (original.motion_policy || (refreshJob && !refreshFailure) || refreshingOriginal) return;
+    setDrawingOpen(false);
+    setComparisonOpen(false);
+    setVariantOpen(false);
+    if (reference || referenceRunning || (refreshJob && !refreshFailure) || refreshingOriginal) return;
     setRefreshError(undefined);
     setRefreshingOriginal(true);
     try {
-      const result = await command(session, "refresh_reference", { artifact_id: original.artifact_id }, revision);
+      const result = await command(session, "refresh_reference", { artifact_id: attachment.artifact_id }, revision);
       setRefreshJob(result.job_id);
     } catch {
       setRefreshError(copy.actionError);
@@ -94,15 +103,6 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     }
   }
 
-  const binding = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "simulation.binding"))
-    .find(resultIsForAttachment) : undefined) as GraspBinding | undefined;
-  const confirmed = [...events].reverse().map(({ event }) => custom(event, "simulation.binding.confirmed"))
-    .find((value) => value?.mesh_id === binding?.artifact_id) as ConfirmedGrasp | undefined;
-  const draftGrasp = Boolean(binding && (!original || editingGrasp === original.artifact_id));
-  const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
-  const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
-    .reverse().find((value) => value?.source_id && value.source_id === drawingSource &&
-      !unattended.has(value.revision_id)) as Drawing | undefined;
   const variant = attachmentEvents.map(({ event }) => custom(event, "variant.ready"))
     .reverse().find((value) => value && (value.revision_id === revision ||
       value.parent_revision === revision)) as
@@ -124,8 +124,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
-  const meshId = draftGrasp && !drawingOpen && !comparisonOpen && !variantOpen && binding ? binding.artifact_id
-    : variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
+  const canPlayOriginal = showAdvanced && (step || (originalDrawing && approvedDrawings.has(originalDrawing.revision_id)));
+  const meshId = variantOpen && variant ? variant.mesh_id : originalMeshId ?? originalDrawing?.mesh_id;
   useEffect(() => {
     setError(false);
     if (!meshId) return;
@@ -163,18 +163,9 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         {step && model && !showAdvanced && <span>{copy.stepPreviewOnly}</span>}
         {step && !originalDrawing && drawingJob && ["CUSTOM", "RUN_STARTED"].includes(drawingJob.type) &&
           <span role="status">{copy.preparingDrawing}</span>}
-        {original && <button onClick={() => void toggleOriginal()}>
+        {canPlayOriginal && <button onClick={() => void toggleOriginal()}>
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
-        {confirmed && original?.binding_id === confirmed.artifact_id && !draftGrasp &&
-          <span role="status">{copy.graspConfirmed}</span>}
-        {binding && original && !draftGrasp && <button onClick={() => {
-          setPlayingOriginal(false);
-          setDrawingOpen(false);
-          setComparisonOpen(false);
-          setVariantOpen(false);
-          setEditingGrasp(original.artifact_id);
-        }}>{copy.editGraspFaces}</button>}
         {variant && <button onClick={() => {
           setVariantOpen(!variantOpen);
           setDrawingOpen(false);
@@ -192,11 +183,10 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
           {comparisonOpen ? copy.closeComparison : copy.compare}
         </button>}
       </div>
-      {playingOriginal && original ? original.motion_policy
-        ? <Suspense fallback={<p>{copy.connect}</p>}>
-          <RobotPlayback key={original.artifact_id} session={session} artifactId={original.artifact_id} copy={copy} />
-        </Suspense>
-        : refreshFailure ? <p role="alert">{refreshFailure}</p> : <p role="status">{copy.preparingSimulation}</p>
+      {playingOriginal ? reference
+        ? <ScenarioGrid copy={copy} session={session} originalResults={reference.results} />
+        : refreshFailure ? <p role="alert">{copy.actionError}</p>
+          : <p role="status">{copy.preparingSimulation}{referenceProgress && ` · ${referenceProgress.finished}/8`}</p>
       : drawingOpen && drawing ? <>
           {variant && <p>{dimensionLabel(variant.label)} · {variant.before_mm} → {variant.after_mm} mm</p>}
           <DrawingView key={drawing.revision_id} drawing={drawing} display={displayDrawing} session={session} copy={copy}
@@ -204,11 +194,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
         </>
         : comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />
         : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
-          {draftGrasp && binding && meshId === binding.artifact_id
-            ? <GraspReview key={`${binding.artifact_id}:${binding.proposals ? "ready" : "legacy"}`}
-              binding={binding} confirmed={confirmed} model={model} copy={copy} session={session}
-              revision={revision} events={events} />
-            : <PartViewer data={model} copy={copy} />}
+          <PartViewer data={model} copy={copy} />
         </Suspense>
         : sketch ? <SketchOverlay sketch={sketch} session={session} fieldId={sketchFocus} copy={copy} />
         : <div className="canvas">

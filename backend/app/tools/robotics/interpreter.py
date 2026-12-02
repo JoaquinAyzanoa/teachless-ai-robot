@@ -21,7 +21,7 @@ from backend.app.tools.robotics.reach import (
 from backend.app.tools.robotics.trajectory import Trajectory
 
 
-def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
+def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, require_grasp=False):
     data = mujoco.MjData(model)
     qpos = home_configuration(model)
     finger_joints = joint_indices(model)
@@ -185,6 +185,8 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
         if program.actions != expected:
             raise ValueError("Program changes the approved movement or signal sequence")
         record("start", 0)
+        if require_grasp and grasp is None:
+            raise ValueError("no compatible grasp")
         for move in program.actions:
             if move.kind in ("open_gripper", "close_gripper"):
                 if move.kind == "close_gripper":
@@ -220,7 +222,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None):
                     if grasp is not None:
                         world_points = [relative.apply(point) for point in grasp.contact_points_mm]
                         if not contacts_reached(model, data, world_points, policy.max_support_gap_mm):
-                            raise ValueError("Gripper did not contact both confirmed CAD faces")
+                            raise ValueError("Gripper did not contact both CAD faces")
                     attach_offset = rotation.inv().apply(piece_xyz - position)
                     attach_rotation = rotation.inv() * piece_rot
                     result.grasp_transform = {

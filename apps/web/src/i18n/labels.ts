@@ -43,6 +43,7 @@ export function scenarioLabel(id: string, copy: Copy) {
 }
 
 const simulationReasons: Record<string, keyof Copy> = {
+  "no compatible grasp": "noCompatibleGrasp",
   collision: "collision", "insufficient clearance": "clearance",
   "sampling budget exhausted": "samplingLimit", "support contact missing": "supportMissing",
   "grasp contact missing": "graspMissing",

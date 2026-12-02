@@ -19,6 +19,22 @@ export type Actions = (JointMove | LinearMove | Grip)[];
 export type AngularUnit = "rad";
 export type CellVersion = string;
 export type GeometryRevision = string;
+export type GraspSupports = SupportProposal[] | null;
+export type Axis = 0 | 1 | 2;
+export type End = 0 | 1;
+/**
+ * @minItems 2
+ * @maxItems 2
+ */
+export type ContactPointsMm = [unknown, unknown];
+/**
+ * @minItems 2
+ * @maxItems 2
+ */
+export type Faces = [unknown, unknown];
+export type WidthMm = number;
+export type Pairs = GraspPair[];
+export type SupportFaces = string[];
 export type Id3 = string;
 export type LengthUnit = "mm";
 /**
@@ -54,6 +70,7 @@ export interface ProgramV1 {
   angular_unit?: AngularUnit;
   cell_version: CellVersion;
   geometry_revision: GeometryRevision;
+  grasp_supports?: GraspSupports;
   id: Id3;
   length_unit?: LengthUnit;
   part_size_mm: PartSizeMm;
@@ -82,6 +99,17 @@ export interface LinearMove {
 export interface Grip {
   id: Id2;
   kind: Kind2;
+}
+export interface SupportProposal {
+  axis: Axis;
+  end: End;
+  pairs: Pairs;
+  support_faces: SupportFaces;
+}
+export interface GraspPair {
+  contact_points_mm: ContactPointsMm;
+  faces: Faces;
+  width_mm: WidthMm;
 }
 export interface ProgramPoint {
   frame_id: FrameId;

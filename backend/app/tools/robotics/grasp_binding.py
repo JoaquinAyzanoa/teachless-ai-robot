@@ -1,29 +1,11 @@
 """Find opposing planar CAD faces usable by the reference cell's parallel jaws."""
 
 from dataclasses import dataclass
-from typing import Literal
 
 import numpy as np
-from pydantic import PositiveFloat
 
-from backend.app.domain.geometry import Contract, Identifier, Vector
+from backend.app.domain.grasp import GraspPair, SupportProposal
 from backend.app.tools.cell import profile, robot_policy
-
-Support = Literal["base0", "left", "right"]
-SUPPORT_PLANES = {"base0": (2, 0), "left": (1, 0), "right": (1, 1)}
-
-
-class GraspPair(Contract):
-    faces: tuple[Identifier, Identifier]
-    contact_points_mm: tuple[Vector, Vector]
-    width_mm: PositiveFloat
-
-
-class SupportProposal(Contract):
-    support: Support
-    support_faces: tuple[Identifier, ...]
-    pairs: tuple[GraspPair, ...]
-
 
 @dataclass(frozen=True)
 class Patch:
@@ -62,7 +44,7 @@ def exterior_patches(mesh):
     return size, result
 
 
-def shared_contact(first, second, preferred):
+def shared_contact(first, second, preferred, fixed_x):
     a, b = first.triangles.reshape(-1, 2), second.triangles.reshape(-1, 2)
     lo, hi = np.maximum(a.min(axis=0), b.min(axis=0)), np.minimum(a.max(axis=0), b.max(axis=0))
     if np.any(hi <= lo):
@@ -72,39 +54,60 @@ def shared_contact(first, second, preferred):
     samples.extend(np.array([x, y]) for x in np.linspace(lo[0], hi[0], 9)[1:-1]
                    for y in np.linspace(lo[1], hi[1], 9)[1:-1])
     for point in sorted(samples, key=lambda point: np.linalg.norm(point - preferred)):
+        if fixed_x is not None:
+            point = point.copy()
+            point[0] = fixed_x
         if first.contains(point) and second.contains(point):
             return point
     return None
 
 
-def propose_grasps(mesh):
+def propose_grasps(mesh, *, grasp_x_mm=None):
     size, patches = exterior_patches(mesh)
     minimum, maximum = robot_policy().gripper_aperture_mm
+    tolerance = profile().cad_mm
     proposals = []
-    for support, (vertical, bottom) in SUPPORT_PLANES.items():
-        support_faces = tuple(p.face_id for p in patches[vertical, bottom])
+    for (vertical, bottom), resting in patches.items():
+        if not resting:
+            continue
+        support_faces = tuple(p.face_id for p in resting)
         pairs = []
-        if support_faces:
-            # Try the transverse axis of the reference grasp first.
-            for axis in (3 - vertical, 0):
-                width = float(size[axis])
-                if not minimum <= width <= maximum:
+        # Prefer grasping across a transverse axis. Keep the approved longitudinal
+        # point when there is one, including when both jaws close along that axis.
+        for axis in (axis for axis in (1, 2, 0) if axis != vertical):
+            width = float(size[axis])
+            if not minimum <= width <= maximum:
+                continue
+            aim = size / 2
+            aim[vertical] = min(size[vertical] - 1, max(2, size[vertical] * .75))
+            if bottom:
+                aim[vertical] = size[vertical] - aim[vertical]
+            if grasp_x_mm is not None:
+                if axis == 0 and abs(aim[0] - grasp_x_mm) > tolerance:
                     continue
-                aim = size / 2
-                aim[vertical] = min(size[vertical] - 1, max(2, size[vertical] * .75))
-                if bottom:
-                    aim[vertical] = size[vertical] - aim[vertical]
-                preferred = np.delete(aim, axis)
-                same_axis = []
-                for first in patches[axis, 0]:
-                    for second in patches[axis, 1]:
-                        point = shared_contact(first, second, preferred)
-                        if point is None:
-                            continue
-                        contacts = tuple(tuple(np.insert(point, axis, end * width)) for end in (0, 1))
-                        pair = GraspPair(faces=(first.face_id, second.face_id),
-                                         contact_points_mm=contacts, width_mm=width)
-                        same_axis.append((float(np.linalg.norm(point - preferred)), pair))
-                pairs.extend(pair for _, pair in sorted(same_axis, key=lambda item: (item[0], item[1].faces)))
-        proposals.append(SupportProposal(support=support, support_faces=support_faces, pairs=tuple(pairs)))
+                aim[0] = grasp_x_mm
+            preferred = np.delete(aim, axis)
+            same_axis = []
+            for first in patches[axis, 0]:
+                for second in patches[axis, 1]:
+                    fixed_x = grasp_x_mm if axis != 0 else None
+                    point = shared_contact(first, second, preferred, fixed_x)
+                    if point is None:
+                        continue
+                    contacts = tuple(tuple(np.insert(point, axis, end * width)) for end in (0, 1))
+                    pair = GraspPair(faces=(first.face_id, second.face_id),
+                                     contact_points_mm=contacts, width_mm=width)
+                    same_axis.append((float(np.linalg.norm(point - preferred)), pair))
+            pairs.extend(pair for _, pair in sorted(same_axis, key=lambda item: (item[0], item[1].faces)))
+        proposals.append(SupportProposal(axis=vertical, end=bottom, support_faces=support_faces, pairs=tuple(pairs)))
     return tuple(proposals)
+
+
+def grasps_for_pose(supports, rotation):
+    local_up = rotation.inv().apply([0, 0, 1])
+    axis = int(np.argmax(np.abs(local_up)))
+    # A stable provided pose is required for this planar support planner.
+    if abs(local_up[axis]) < 1 - 1e-6:
+        return ()
+    end = int(local_up[axis] < 0)
+    return next((support.pairs for support in supports if (support.axis, support.end) == (axis, end)), ())

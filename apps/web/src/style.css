@@ -156,6 +156,7 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .simulation-grid { display: grid; align-content: start; gap: 12px; }
 .scenario-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .scenario-card { display: grid; position: relative; gap: 8px; text-align: left; min-height: 82px; padding: 12px; border-radius: 14px; }
+.scenario-card > b { padding-right: 16px; }
 .scenario-card > span:last-child { color: var(--secondary); font-size: .85rem; }
 .scenario-icon { position: absolute; top: 6px; right: 12px; font-size: 1.3rem; }
 .scenario-icon.passed { color: #0f8a5f; }
@@ -167,10 +168,3 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .release pre { max-height: 220px; overflow: auto; font-size: .85rem; }
 .download { display: inline-block; border: 1px solid var(--line); padding: 10px 18px; border-radius: 999px; background: var(--white); color: var(--navy); text-decoration: none; }
 .download.primary { background: var(--navy); color: var(--white); }
-
-.grasp-review { display: grid; grid-template-rows: auto minmax(340px, 1fr); gap: 12px; }
-.grasp-controls { display: grid; gap: 8px; }
-.grasp-controls p { margin: 0; }
-.grasp-controls .actions { align-items: end; }
-.grasp-slot { padding-right: 12px; }
-.grasp-inspect { border-width: 2px; }

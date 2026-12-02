@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from backend.app.tools.cell import profile, robot_policy
 from backend.app.tools.robotics.clearance import Clearance
 from backend.app.tools.robotics.frames import fit_support
+from backend.app.tools.robotics.grasp_binding import grasps_for_pose
 from backend.app.tools.robotics.interpreter import interpret
 from backend.app.tools.robotics.motion_checks import MotionChecks
 
@@ -120,11 +121,28 @@ class IntervalClearance:
 
 
 def run_scenario(program, model, scenario, *, abort=None):
-    check = IntervalClearance(model)
-    result = interpret(program, model, fit_support(scenario, program.part_size_mm),
-                       check=check, abort=abort)
-    if result.diagnostic and result.diagnostic.get("status") == "inconclusive":
-        result.status = "inconclusive"
+    fitted = fit_support(scenario, program.part_size_mm)
+    automatic = program.grasp_supports is not None
+    pairs = grasps_for_pose(program.grasp_supports, fitted.pose.rotation) if automatic else ()
+    best = None
+    best_rank = None
+    action_order = {move.id: index for index, move in enumerate(program.actions)}
+    for pair in pairs or (None,):
+        check = IntervalClearance(model)
+        result = interpret(program, model, fitted, check=check, abort=abort,
+                           grasp=pair, require_grasp=automatic)
+        if result.diagnostic and result.diagnostic.get("status") == "inconclusive":
+            result.status = "inconclusive"
+        if result.status == "passed":
+            best = result, check, pair
+            break
+        diagnostic = result.diagnostic or {}
+        rank = (result.status == "inconclusive", action_order.get(diagnostic.get("step"), -1))
+        if best_rank is None or rank > best_rank:
+            best, best_rank = (result, check, pair), rank
+        if abort and abort():
+            break
+    result, check, pair = best
     return result, {
         "scenario_id": scenario.scenario_id, "status": result.status,
         "diagnostic": result.diagnostic, "minimum_mm": check.clearance.minimum,
@@ -132,6 +150,7 @@ def run_scenario(program, model, scenario, *, abort=None):
         "closest_geometries": check.clearance.closest, "closest_time": check.clearance.closest_time,
         "pose_errors": result.pose_errors, "apertures_mm": result.apertures_mm,
         "grasp_transform": result.grasp_transform,
+        **({"grasp": pair.model_dump(mode="json") if pair else None} if automatic else {}),
     }
 
 

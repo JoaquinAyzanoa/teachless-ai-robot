@@ -4,14 +4,16 @@ from itertools import product
 
 import pytest
 from fastapi.testclient import TestClient
+from scipy.spatial.transform import Rotation
 
 from backend.app.api.catalog import service_jobs
 from backend.app.api.main import app
 from backend.app.infra.settings import ROOT
 from backend.app.storage.artifacts import ArtifactStore
-from backend.app.tools.robotics.grasp_binding import propose_grasps
+from backend.app.tools.cell import scenarios
+from backend.app.tools.robotics.grasp_binding import grasps_for_pose, propose_grasps
 from backend.app.workflows.publish import publish
-from backend.app.workflows.reference_playback import original_playback
+from backend.app.workflows.reference_playback import prepare_step_simulation
 
 
 def box_mesh(size=(78, 40, 16)):
@@ -28,7 +30,10 @@ def box_mesh(size=(78, 40, 16)):
 
 
 def test_grasp_faces_are_exterior_opposite_and_depend_on_support():
-    base, left, right = propose_grasps(box_mesh())
+    mesh = box_mesh()
+    proposals = propose_grasps(mesh)
+    by_support = {(p.axis, p.end): p for p in proposals}
+    base, left, right = (by_support[x] for x in ((2, 0), (1, 0), (1, 1)))
     assert base.support_faces == ("face-4",)
     assert [pair.faces for pair in base.pairs] == [("face-2", "face-3"), ("face-0", "face-1")]
     assert base.pairs[1].contact_points_mm == ((0, 20, 12), (78, 20, 12))
@@ -36,7 +41,16 @@ def test_grasp_faces_are_exterior_opposite_and_depend_on_support():
     assert left.support_faces == ("face-2",)
     assert right.support_faces == ("face-3",)
     assert left.pairs[0].faces == right.pairs[0].faces == ("face-4", "face-5")
-    assert not propose_grasps(box_mesh((120, 90, 16)))[0].pairs
+    for scenario in scenarios():
+        pairs = grasps_for_pose(proposals, scenario.pose.rotation)
+        assert pairs[0].width_mm == (16 if scenario.orientation in {"left", "right"} else 40)
+    assert grasps_for_pose(proposals, Rotation.from_euler("y", 90, degrees=True))[0].width_mm == 40
+    assert not grasps_for_pose(proposals, Rotation.from_euler("y", 45, degrees=True))
+    assert not grasps_for_pose(propose_grasps(box_mesh((120, 90, 16))), Rotation.identity())
+
+    shifted = grasps_for_pose(propose_grasps(mesh, grasp_x_mm=28), Rotation.identity())
+    assert len(shifted) == 1
+    assert all(point[0] == 28 for point in shifted[0].contact_points_mm)
 
 
 def test_proposal_rejects_bbox_overlap_without_a_shared_contact():
@@ -49,10 +63,10 @@ def test_proposal_rejects_bbox_overlap_without_a_shared_contact():
         "indices": list(range(9)),
         "faces": [{"face_id": f"face-{i}", "start": i, "count": 1} for i in range(3)],
     }
-    assert not propose_grasps(surface)[0].pairs
+    assert not grasps_for_pose(propose_grasps(surface), Rotation.identity())
 
 
-def test_confirming_corrected_faces_changes_robot_aperture_and_records_revision(tmp_path, monkeypatch):
+def test_original_upload_simulates_all_poses_with_automatic_grasps(tmp_path, monkeypatch):
     if not (ROOT / "data/menagerie/revision").exists():
         pytest.skip("Run scripts/setup-models")
     monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
@@ -70,40 +84,32 @@ def test_confirming_corrected_faces_changes_robot_aperture_and_records_revision(
         for artifact in (source, mesh):
             jobs.insert_artifact(conn, session, artifact)
         jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded", "value": {"artifact_id": source.id}})
-    jobs.submit(session, "propose", "simulate_reference", {"artifact_id": mesh.id, "source_id": source.id}, None)
-    job = jobs.claim()
-    proposed = asyncio.run(original_playback(jobs, store, job))
-    publish(jobs, job, proposed)
-    assert not proposed.artifacts
-    payload = {"artifact_id": mesh.id, "mesh_revision": mesh.revision, "support": "base0"}
-
-    def send(command_id, **values):
-        return client.post(commands, json={"kind": "simulate_reference", "command_id": command_id,
-                                           "payload": {**payload, **values}, "revision_id": None})
-
-    assert send("wrong-revision", mesh_revision="other", grasp_faces=["face-0", "face-1"]).status_code == 409
-    assert send("adjacent", grasp_faces=["face-0", "face-2"]).status_code == 422
-    assert send("identical", grasp_faces=["face-1", "face-1"]).status_code == 422
-    assert send("accepted", grasp_faces=["face-1", "face-0"]).status_code == 202
-    job = jobs.claim()
-    result = asyncio.run(original_playback(jobs, store, job))
-    publish(jobs, job, result)
-    binding, trajectory = result.artifacts
-    evidence = json.loads(store.path(binding.path).read_text())
-    playback = json.loads(store.path(trajectory.path).read_text())
-    assert (evidence["revision_id"], evidence["mesh_id"]) == (mesh.revision, mesh.id)
-    assert evidence["grasp_faces"] == ["face-0", "face-1"]
-    assert playback["status"] == "passed", playback["diagnostic"]
-    assert playback["apertures_mm"]["close"] == pytest.approx(78, abs=.01)
-    assert playback["grasp_transform"]["child"] == "part"
-    assert result.events[-1]["value"]["binding_id"] == binding.id
-    refresh = {"kind": "refresh_reference", "command_id": "new-trajectory",
-               "revision_id": None, "payload": {"artifact_id": trajectory.id}}
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "mesh.ready", "value": {
+            "artifact_id": mesh.id, "source_id": source.id, "revision_id": mesh.revision,
+        }})
+    refresh = {"kind": "refresh_reference", "command_id": "auto",
+               "revision_id": None, "payload": {"artifact_id": source.id}}
+    assert client.post(commands, json=refresh).status_code == 422
+    jobs.submit(session, "message", "chat", {"message": "Draw the part", "artifact_id": source.id}, None)
+    jobs.claim()
     assert client.post(commands, json=refresh).status_code == 202
-    replay = jobs.claim()
-    assert replay.operation == "simulate_reference"
-    assert replay.payload == {**payload, "grasp_faces": ["face-0", "face-1"]}
+    job = jobs.claim()
+    result = asyncio.run(prepare_step_simulation(jobs, store, job))
+    assert publish(jobs, job, result) == "completed"
+    event, = result.events
+    assert event["name"] == "reference.simulated"
+    assert event["value"]["source_id"] == source.id
+    rows = event["value"]["results"]
+    assert [row["scenario_id"] for row in rows] == [s.scenario_id for s in scenarios()]
+    assert len(result.artifacts) == 8
+    for row, artifact in zip(rows, result.artifacts, strict=True):
+        assert row["trajectory"] == artifact.id
+        assert row["grasp"] and row["grasp_transform"]
+        assert row["apertures_mm"]["close"] == pytest.approx(row["grasp"]["width_mm"], abs=.01)
+    assert rows[0]["grasp"]["width_mm"] == 40
+    assert rows[2]["grasp"]["width_mm"] == 16
+    assert rows[0]["status"] == "failed"
+    assert rows[0]["diagnostic"]["reason"] == "support contact missing"
     with jobs.db.transaction() as conn:
         jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded", "value": {"artifact_id": "new-piece"}})
-    assert send("stale", grasp_faces=["face-0", "face-1"]).status_code == 422
     assert client.post(commands, json=refresh).status_code == 422

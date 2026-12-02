@@ -8,6 +8,7 @@ const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ Robot
 export type Result = {
   scenario_id: string; status: "passed" | "failed" | "inconclusive"; trajectory: string;
   diagnostic?: { reason: string; step: string; time: number; geometries?: string[] };
+  grasp?: { width_mm: number } | null;
 };
 export type Batch = {
   artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
@@ -17,15 +18,19 @@ export type Batch = {
 
 const IDS = ["A-base0", "A-base90", "A-left", "A-right", "B-base0", "B-base90", "B-left", "B-right"];
 
-export function ScenarioGrid({ batch, session, copy, progress }: {
-  batch?: Batch; session: string; copy: Copy; progress?: { finished: number; passed: number };
+export function ScenarioGrid({ batch, session, copy, progress, originalResults }: {
+  originalResults?: Result[]; batch?: Batch; session: string; copy: Copy; progress?: { finished: number; passed: number };
 }) {
-  const [detail, setDetail] = useState<Result | null>(null);
+  const [selectedId, setSelectedId] = useState<string>();
+  const results = originalResults ?? batch?.results ?? [];
+  const firstOriginal = originalResults?.find((result) => result.status === "passed") ?? originalResults?.[0];
+  const detail = results.find((result) => result.scenario_id === selectedId) ?? firstOriginal;
+  const title = originalResults ? copy.originalSimulation : copy.scenarios;
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const components = detail?.diagnostic?.geometries?.map((geometry) => componentLabel(geometry, copy)).filter(Boolean);
-  const passed = batch?.results.filter((result) => result.status === "passed").length ?? progress?.passed ?? 0;
+  const passed = results.length ? results.filter((result) => result.status === "passed").length : progress?.passed ?? 0;
   async function correct(decision: string) {
     if (!batch) return;
     setBusy(true);
@@ -37,13 +42,13 @@ export function ScenarioGrid({ batch, session, copy, progress }: {
     } catch { setError(true); }
     finally { setBusy(false); }
   }
-  return <section className="simulation-grid" aria-label={copy.scenarios}>
-    <strong>{copy.scenarios} · {passed}/8</strong>
+  return <section className="simulation-grid" aria-label={title}>
+    <strong>{title} · {passed}/8</strong>
     <div className="scenario-cards">
       {IDS.map((id) => {
-        const card = batch?.results.find((r) => r.scenario_id === id);
+        const card = results.find((r) => r.scenario_id === id);
         return <button type="button" className="scenario-card" key={id} disabled={!card}
-          aria-pressed={detail?.scenario_id === id} onClick={() => card && setDetail(card)}>
+          aria-pressed={detail?.scenario_id === id} onClick={() => card && setSelectedId(id)}>
           <b>{scenarioLabel(id, copy)}</b>
           {card && <span className={`scenario-icon ${card.status}`}>
             {card.status === "passed" ? "✓" : card.status === "failed" ? "×" : "?"}
@@ -55,9 +60,10 @@ export function ScenarioGrid({ batch, session, copy, progress }: {
     </div>
     {detail && <div>
       <p>{scenarioLabel(detail.scenario_id, copy)}{components?.length ? ` · ${components.join(" / ")}` : ""}</p>
+      {detail.grasp && <p>{copy.graspWidth} · {Number(detail.grasp.width_mm.toFixed(2))} mm</p>}
       <Suspense fallback={<p>{copy.connect}</p>}>
         <RobotPlayback key={detail.trajectory} session={session} artifactId={detail.trajectory} copy={copy}
-          initialTime={detail.diagnostic?.time} />
+          initialTime={selectedId ? detail.diagnostic?.time : 0} />
       </Suspense>
     </div>}
     {batch?.proposal && <section className="card rule-review">

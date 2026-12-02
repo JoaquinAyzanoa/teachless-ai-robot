@@ -1,5 +1,80 @@
 {
   "$defs": {
+    "GraspPair": {
+      "additionalProperties": false,
+      "properties": {
+        "contact_points_mm": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            }
+          ],
+          "title": "Contact Points Mm",
+          "type": "array"
+        },
+        "faces": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          ],
+          "title": "Faces",
+          "type": "array"
+        },
+        "width_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Width Mm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "faces",
+        "contact_points_mm",
+        "width_mm"
+      ],
+      "title": "GraspPair",
+      "type": "object"
+    },
     "Grip": {
       "additionalProperties": false,
       "properties": {
@@ -176,6 +251,52 @@
       ],
       "title": "ProgramPoint",
       "type": "object"
+    },
+    "SupportProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "axis": {
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "title": "Axis",
+          "type": "integer"
+        },
+        "end": {
+          "enum": [
+            0,
+            1
+          ],
+          "title": "End",
+          "type": "integer"
+        },
+        "pairs": {
+          "items": {
+            "$ref": "#/$defs/GraspPair"
+          },
+          "title": "Pairs",
+          "type": "array"
+        },
+        "support_faces": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Support Faces",
+          "type": "array"
+        }
+      },
+      "required": [
+        "axis",
+        "end",
+        "support_faces",
+        "pairs"
+      ],
+      "title": "SupportProposal",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -223,6 +344,21 @@
       "minLength": 1,
       "title": "Geometry Revision",
       "type": "string"
+    },
+    "grasp_supports": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/SupportProposal"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Grasp Supports"
     },
     "id": {
       "maxLength": 128,

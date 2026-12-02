@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import Field, PositiveFloat, model_validator
 
 from backend.app.domain.geometry import Contract, Identifier, Quaternion, Vector
+from backend.app.domain.grasp import SupportProposal
 from backend.app.domain.rules import Rule
 
 
@@ -51,6 +52,7 @@ class ProgramV1(Contract):
     scenario_input: Literal["part-pose-in-tray"] = "part-pose-in-tray"
     part_size_mm: Vector
     transfer_height_mm: PositiveFloat | None = None
+    grasp_supports: tuple[SupportProposal, ...] | None = None
     points: tuple[ProgramPoint, ...]
     actions: tuple[Action, ...]
 

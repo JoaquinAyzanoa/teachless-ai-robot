@@ -50,3 +50,22 @@ def read_json_output(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Invalid CAD result")
     return value
+
+
+def approved_variant_mesh(jobs, store, session_id, revision):
+    """Select the CAD mesh sealed with the approved variant revision."""
+    with jobs.db.connect() as conn:
+        review = conn.execute(
+            """SELECT artifact_ids_json FROM reviews WHERE session_id=? AND revision=?
+               AND kind='variant_drawing' AND decision='accept' ORDER BY rowid DESC LIMIT 1""",
+            (session_id, revision),
+        ).fetchone()
+    if review is None:
+        return None
+    ids = json.loads(review["artifact_ids_json"])
+    for item in ids:
+        row = jobs.artifact(session_id, item)
+        if row["kind"] == "mesh" and row["revision"] == revision:
+            payload = store.path(row["path"]).read_bytes()
+            return json.loads(payload)
+    return None

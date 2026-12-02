@@ -133,7 +133,9 @@ async def prepare_release(jobs, store, job):
                 run_scenario, imported, model, scenario, abort=cancelled.is_set,
             )
             trace = trace_digest(trajectory)
-            if result["status"] != "passed" or trace != expected[scenario.scenario_id]["trace_digest"]:
+            original = expected[scenario.scenario_id]
+            if (result["status"] != "passed" or trace != original["trace_digest"]
+                    or result.get("grasp") != original.get("grasp")):
                 raise Conflict(f"Exported program did not reproduce {scenario.scenario_id}")
             verified.append({"scenario_id": scenario.scenario_id, "trace_digest": trace})
             jobs.progress(job, {"type": "CUSTOM", "name": "release.replaying", "value": {

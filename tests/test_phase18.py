@@ -15,10 +15,12 @@ from backend.app.storage.jobs import Jobs
 from backend.app.storage.project_evidence import project_pending
 from backend.app.tools.cell import scenarios
 from backend.app.workflows.compile_candidate import candidate
+from backend.app.tools.robotics.grasp_binding import propose_grasps
 from backend.app.workflows.publish import Publication, publish
 from backend.app.workflows.reference_playback import reference_rules
 from backend.app.workflows.release import all_scenarios_passed, prepare_release
 from backend.app.workflows.validate_batch import validate_batch
+from test_grasp_binding import box_mesh
 
 
 def test_eight_distinct_passes_are_required():
@@ -39,7 +41,8 @@ def test_release_replays_all_scenarios_and_preserves_exact_bytes(tmp_path, monke
     original_size = {"part.length": 100, "part.width": 40, "part.height": 16}
     size = {**original_size, "part.length": 120}
     proposal, _, formulas = candidate("set-id", "v2", reference_rules(), size, original_size)
-    program = proposal.model_copy(update={"transfer_height_mm": 250})
+    supports = propose_grasps(box_mesh(proposal.part_size_mm), grasp_x_mm=60)
+    program = proposal.model_copy(update={"transfer_height_mm": 250, "grasp_supports": supports})
     program_path = tmp_path / "candidate.json"
     program_path.write_text(program.model_dump_json())
     program_file = store.seal(program_path, program.revision, "program_candidate")
@@ -82,7 +85,9 @@ def test_release_replays_all_scenarios_and_preserves_exact_bytes(tmp_path, monke
         graph.close()
     simulation = jobs.claim()
     batch = asyncio.run(validate_batch(jobs, store, simulation))
-    assert all_scenarios_passed([s.scenario_id for s in scenarios()], batch.events[0]["value"]["results"])
+    rows = batch.events[0]["value"]["results"]
+    assert all_scenarios_passed([s.scenario_id for s in scenarios()], rows)
+    assert all(row["grasp"] for row in rows)
     publish(jobs, simulation, batch)
     replay = jobs.claim()
     release = asyncio.run(prepare_release(jobs, store, replay))

@@ -9,6 +9,7 @@ from pydantic import Field
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
 from backend.app.tools.cell import scenarios
+from backend.app.tools.geometry import approved_variant_mesh
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario, trace_digest
 from backend.app.tools.robotics.trajectory import serialize_playback
@@ -28,24 +29,6 @@ def load_program(jobs, store, session, artifact_id):
     return ProgramV1.model_validate_json(store.path(artifact["path"]).read_bytes())
 
 
-def validated_mesh(jobs, store, session_id, program):
-    """Select the CAD mesh sealed with the approved variant revision."""
-    with jobs.db.connect() as conn:
-        review = conn.execute(
-            """SELECT artifact_ids_json FROM reviews WHERE session_id=? AND revision=?
-               AND kind='variant_drawing' AND decision='accept' ORDER BY rowid DESC LIMIT 1""",
-            (session_id, program.geometry_revision),
-        ).fetchone()
-    if review is None:
-        return None
-    ids = json.loads(review["artifact_ids_json"])
-    for item in ids:
-        row = jobs.artifact(session_id, item)
-        if row["kind"] == "mesh" and row["revision"] == program.geometry_revision:
-            payload = store.path(row["path"]).read_bytes()
-            return json.loads(payload)
-    return None
-
 
 async def validate_batch(jobs, store, job):
     from backend.app.workflows.release import cell_digest
@@ -58,7 +41,7 @@ async def validate_batch(jobs, store, job):
     directory = store.attempt_dir(job.id, job.attempt)
     cancelled = Event()
     model = model_for(program.part_size_mm)
-    mesh = validated_mesh(jobs, store, job.session_id, program)
+    mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
     files, rows = [], []
     try:
         for index, scenario in enumerate(scenarios()):
@@ -82,7 +65,7 @@ async def validate_batch(jobs, store, job):
         raise
     failures = [r for r in rows if r["status"] != "passed"]
     correction = None
-    if failures and (program.transfer_height_mm is None or program.transfer_height_mm < 350):
+    if failures and any((row.get("diagnostic") or {}).get("reason") != "no compatible grasp" for row in failures) and (program.transfer_height_mm is None or program.transfer_height_mm < 350):
         height = 250 if program.transfer_height_mm is None else program.transfer_height_mm + 50
         correction = {"transfer_height_mm": height,
                       "reason": "Raise the carried part before turning and retract along the tool axis."}

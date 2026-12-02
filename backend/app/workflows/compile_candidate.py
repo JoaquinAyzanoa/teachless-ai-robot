@@ -9,7 +9,9 @@ from backend.app.domain.drawing import DrawingMap
 from backend.app.domain.program import CorrectRule, ProgramV1
 from backend.app.domain.rules import Rule
 from backend.app.tools.cell import catalog, load_scene, profile, reference_program, robot_policy, scenarios
+from backend.app.tools.geometry import approved_variant_mesh
 from backend.app.tools.robotics.frames import fit_support, transform_points
+from backend.app.tools.robotics.grasp_binding import propose_grasps
 from backend.app.tools.robotics.reach import home_configuration, reachable_pose
 from backend.app.tools.rule_evaluator import evaluate, inputs_for
 from backend.app.workflows.publish import Publication
@@ -190,7 +192,12 @@ async def compile_candidate(jobs, store, job):
         measurements(store, original) if original else current,
     )
     if program is not None:
-        pending = await asyncio.to_thread(reach_diagnostics, program)
+        mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
+        if mesh is None:
+            raise ValueError("Approved CAD mesh is unavailable")
+        grasp_x = next(point.xyz_mm[0] for point in program.points if point.point_id == "grasp")
+        supports = await asyncio.to_thread(propose_grasps, mesh, grasp_x_mm=grasp_x)
+        program = program.model_copy(update={"grasp_supports": supports})
     if pending:
         return Publication(events=(
             {"type": "CUSTOM", "name": "candidate.pending", "value": {
