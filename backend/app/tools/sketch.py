@@ -25,6 +25,7 @@ def orient(original: Path, target: Path) -> tuple[int, int]:
 async def analyze_photo(
     jobs: Jobs, store: ArtifactStore, job: Job, provider, source, locale: str,
 ) -> Publication:
+    jobs.stage(job, "read_sketch")
     path = store.attempt_dir(job.id, job.attempt) / "oriented.png"
     width, height = await asyncio.to_thread(orient, store.path(source["path"]), path)
     sketch = await observe(provider, path.read_bytes(), job.payload["message"], locale,

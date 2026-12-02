@@ -34,6 +34,7 @@ async def discover(jobs, store, job, provider, memories, locale):
         provider, content, (Tool("evaluate_hypothesis", "Evaluate a proposed rule", EvaluateHypothesis, evaluate),),
         RuleProposals, audit,
     )).output
+    jobs.stage(job, "test_holdout")
     entries = []
     for rule in proposals.rules:
         train = evaluate_rule(rule, training)

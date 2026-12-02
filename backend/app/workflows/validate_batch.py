@@ -44,6 +44,7 @@ async def validate_batch(jobs, store, job):
     mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
     files, rows = [], []
     try:
+        jobs.stage(job, "run_validation")
         for index, scenario in enumerate(scenarios()):
             trajectory, row = await asyncio.to_thread(
                 run_scenario, program, model, scenario, abort=cancelled.is_set,
@@ -59,6 +60,8 @@ async def validate_batch(jobs, store, job):
             jobs.progress(job, {"type": "CUSTOM", "name": "simulation.progress", "value": {
                 "batch_id": batch_id, "program_revision": program.revision,
                 "finished": index + 1, "passed": sum(r["status"] == "passed" for r in rows),
+                "scenario_id": scenario.scenario_id, "status": row["status"],
+                "reason": (row["diagnostic"] or {}).get("reason"),
             }})
     except asyncio.CancelledError:
         cancelled.set()

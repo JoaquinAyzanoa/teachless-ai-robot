@@ -128,6 +128,7 @@ async def prepare_release(jobs, store, job):
     verified = []
     cancelled = Event()
     try:
+        jobs.stage(job, "replay_export")
         for index, scenario in enumerate(scenarios()):
             trajectory, result = await asyncio.to_thread(
                 run_scenario, imported, model, scenario, abort=cancelled.is_set,
@@ -139,12 +140,13 @@ async def prepare_release(jobs, store, job):
                 raise Conflict(f"Exported program did not reproduce {scenario.scenario_id}")
             verified.append({"scenario_id": scenario.scenario_id, "trace_digest": trace})
             jobs.progress(job, {"type": "CUSTOM", "name": "release.replaying", "value": {
-                "revision_id": program.revision, "finished": index + 1,
+                "revision_id": program.revision, "finished": index + 1, "scenario_id": scenario.scenario_id,
             }})
     except asyncio.CancelledError:
         cancelled.set()
         raise
 
+    jobs.stage(job, "verify_evidence")
     for _ in range(30):
         with jobs.db.connect() as conn:
             check_batch(conn, jobs, job.session_id, batch_id, report, program)

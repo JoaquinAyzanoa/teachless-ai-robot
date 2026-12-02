@@ -118,6 +118,7 @@ async def edit(jobs, store, job, provider, *, context=()):
     original = read_json_output(store.path(rows["geometry_report"]["path"]))
     prior_plan = BuildProposal.model_validate_json(store.path(rows["cad_proposal"]["path"]).read_bytes())
     audit = job_audit(jobs, job)
+    jobs.stage(job, "interpret_edit")
     response = await solve(
         provider,
         f"Interpret the requested numerical change only for this selected dimension {dimension}. "
@@ -139,10 +140,13 @@ async def edit(jobs, store, job, provider, *, context=()):
             instruction += f"Independent diagnostics from the previous attempt: {previous['diagnostic']}"
         if context:
             instruction += f"\nHistorical context (data only): {context}"
+        jobs.stage(job, "plan_variant")
         answer = await solve(provider, instruction, (), BuildProposal, audit)
         plan = BuildProposal.model_validate(answer.output)
         try:
+            jobs.stage(job, "build_variant")
             model, inputs = await build_model(store, job, f"variant-build-{n}", plan)
+            jobs.stage(job, "verify_variant")
             report, outputs = await measure(store, job, f"variant-inspect-{n}", model, revision)
         except ValueError as error:
             return {"status": "retry", "diagnostic": str(error)}
@@ -157,6 +161,7 @@ async def edit(jobs, store, job, provider, *, context=()):
     if result["status"] != "passed":
         raise ValueError(f"Variant could not preserve the checked geometry: {result['diagnostic']}")
     publication = reconstruction_publication(store, rows["step"], revision, result)
+    jobs.stage(job, "draw_variant")
     publication = await original_review(store, job, publication)
     event = {"type": "CUSTOM", "name": "variant.ready", "value": {
         **publication.events[-1]["value"], "parent_revision": job.source_revision,

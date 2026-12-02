@@ -184,6 +184,7 @@ async def compile_candidate(jobs, store, job):
     geometry = active_geometry(jobs, store, job.session_id, job.source_revision)
     if geometry is None:
         raise ValueError("No measured geometry for the approved variant")
+    jobs.stage(job, "calculate_points")
     current = measurements(store, geometry)
     drawing = approved_dimensions(jobs, store, job.session_id, job.source_revision, current)
     original = baseline_geometry(jobs, store, job.session_id)
@@ -196,6 +197,7 @@ async def compile_candidate(jobs, store, job):
         if mesh is None:
             raise ValueError("Approved CAD mesh is unavailable")
         grasp_x = next(point.xyz_mm[0] for point in program.points if point.point_id == "grasp")
+        jobs.stage(job, "plan_grasps")
         supports = await asyncio.to_thread(propose_grasps, mesh, grasp_x_mm=grasp_x)
         program = program.model_copy(update={"grasp_supports": supports})
     if pending:

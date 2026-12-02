@@ -117,9 +117,13 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
                 }})
             return [f"{item.memory_id}: {item.summary}" for item in observations]
 
+        def handoff(role):
+            jobs.progress(job, {"type": "CUSTOM", "name": "workflow.handoff", "value": {"role": role}})
+
         if job.operation == "discover_rules":
             from backend.app.agents.reglas.discover import discover
 
+            handoff("reglas")
             prior = await notes("reglas", "History rules and counterexamples")
             return await finish_specialist(
                 "reglas", job, revision, lambda: discover(jobs, store, job, provider, prior, locale),
@@ -127,6 +131,7 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         if job.operation == "edit_parameter":
             from backend.app.workflows.edit_selection import edit
 
+            handoff("cad")
             prior = await notes("cad", message)
             return await finish_specialist(
                 "cad", job, revision, lambda: edit(jobs, store, job, provider, context=prior),
@@ -135,6 +140,7 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         if artifact_id:
             artifact = jobs.artifact(job.session_id, artifact_id)
             if job.operation == "build_original":
+                handoff("cad")
                 return await reconstruct_original(jobs, store, job, artifact, provider, await notes("cad", message), revision)
             if artifact["kind"] == "step":
                 with jobs.db.connect() as conn:
@@ -153,11 +159,14 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
             if artifact["kind"] in {"png", "jpeg", "webp"}:
                 from backend.app.tools.sketch import analyze_photo
 
+                handoff("cad")
                 return await finish_specialist(
                     "cad", job, revision, lambda: analyze_photo(jobs, store, job, provider, artifact, locale),
                 )
+        director_notes = await notes("director", message)
+        jobs.stage(job, "director_reply")
         answer = await reply(
-            provider, message, locale, context=await notes("director", message),
+            provider, message, locale, context=director_notes,
             audit=lambda event: jobs.progress(job, event),
         )
         return Publication(detail=answer.text, events=(

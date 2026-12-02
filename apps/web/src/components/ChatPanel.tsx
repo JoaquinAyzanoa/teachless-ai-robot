@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import { dimensionLabel, displayExplanation } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
@@ -12,11 +12,16 @@ import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
 import { ReviewCard, type Review } from "./ReviewCard";
 
-import { chatActivity, ChatActivity } from "./ChatActivity";
+import { ChatActivity, TraceIcon } from "./ChatActivity";
+import { actorLabels, chatActivity } from "../state/executionTrace";
 
 function Message({ text, user, copy }: { text: string; user?: boolean; copy: Copy }) {
-  return <article className={`message ${user ? "user" : "assistant"}`} aria-label={user ? copy.you : copy.assistant}>
-    <p>{text}</p>
+  return <article className={`message ${user ? "user" : "assistant"}`} aria-label={user ? copy.you : copy.director}>
+    {!user && <span className="message-author-icon"><TraceIcon name="director" size={17} /></span>}
+    <div className="message-content">
+      <span className="message-author">{user ? copy.you : copy.director}</span>
+      <p>{text}</p>
+    </div>
   </article>;
 }
 
@@ -58,6 +63,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     }
   }
   const activities = chatActivity(events, copy);
+  const live = [...activities.values()].reverse().find((activity) =>
+    activity.state === "running" && activity.operation !== "preview_step");
   const unattended = unattendedDrawings(events);
   const candidateEvent = [...events].reverse().find(({ event }) =>
     custom(event, "candidate.ready")?.geometry_revision === revision
@@ -163,6 +170,9 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Zm3 5h8m-8 3h5" />
       </svg>
       <h2>{copy.chat}</h2>
+      <div className="chat-live" aria-live="polite">
+        {live && <><span aria-hidden="true" />{copy[actorLabels[live.actor]]} · {copy.working}</>}
+      </div>
     </header>
     <div className="messages" role="log" ref={transcript} onScroll={(event) => {
       const area = event.currentTarget;
@@ -171,11 +181,12 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       <Message text={copy.welcome} copy={copy} />
       {events.map(({ seq, event }) => {
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
-        if (user || response) return <Message key={seq} text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />;
         const activity = activities.get(seq);
-        if (activity?.operation === "build_step_original") return null;
-        if (activity) return <ChatActivity key={seq} activity={activity} copy={copy}
-          invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />;
+        if (user || response || activity) return <Fragment key={seq}>
+          {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)} user={!!user} copy={copy} />}
+          {activity && <ChatActivity activity={activity} copy={copy} locale={locale}
+            invoke={(kind, payload) => void invoke(kind, payload)} onEvidence={onEvidence} />}
+        </Fragment>;
         const requested = custom(event, "review.requested");
         const review = requested && reviews.get(requested.review_id);
         if (review && (unattended.has(review.revision_id) ||

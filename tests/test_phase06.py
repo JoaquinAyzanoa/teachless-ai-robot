@@ -44,7 +44,11 @@ def test_two_tools_same_turn():
     ))
     assert answer.text == "Dimensions measured"
     assert measurements == ["left", "right"]
-    assert sum(e["type"] == "TOOL_CALL_START" for e in audit) == 2
+    assert [event["type"] for event in audit] == ["TOOL_CALL_START", "CUSTOM", "TOOL_CALL_END"] * 2
+    for status in audit[1::3]:
+        assert status["name"] == "tool.status"
+        assert status["value"]["status"] == "completed"
+        assert status["value"]["duration_ms"] >= 0
 
 
 def test_cad_repeats_measured_failure():

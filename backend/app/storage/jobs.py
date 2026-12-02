@@ -1,6 +1,7 @@
 import hashlib
 import json
 from dataclasses import dataclass
+from time import time_ns
 from uuid import uuid4
 
 from backend.app.storage.artifacts import Artifact
@@ -34,6 +35,8 @@ class Jobs:
 
     @staticmethod
     def event(conn, session_id, payload, job_id=None, attempt=None):
+        if job_id is not None and "timestamp" not in payload:
+            payload = {**payload, "timestamp": time_ns() // 1_000_000}
         cursor = conn.execute(
             "INSERT INTO events(session_id,job_id,attempt,payload_json) VALUES(?,?,?,?)",
             (session_id, job_id, attempt, encode(payload)),
@@ -126,6 +129,9 @@ class Jobs:
                             "revision_id": job.source_revision, **payload["value"],
                         })),
                     )
+
+    def stage(self, job: Job, stage: str) -> None:
+        self.progress(job, {"type": "CUSTOM", "name": "workflow.stage", "value": {"stage": stage}})
 
     @staticmethod
     def job_row(conn, session_id, job_id):

@@ -110,6 +110,7 @@ async def original_playback(jobs, store, job):
     size = [b - a for a, b in zip(low, high, strict=True)]
     part = dict(zip(("part.length", "part.width", "part.height"), size, strict=True))
     program, _, _ = candidate("original-program-r1", mesh["revision"], reference_rules(), part)
+    jobs.stage(job, "plan_grasps")
     supports = await asyncio.to_thread(propose_grasps, geometry, grasp_x_mm=size[0] / 2)
     program = program.model_copy(update={"grasp_supports": supports, "transfer_height_mm": 250})
     model = model_for(size)
@@ -117,6 +118,7 @@ async def original_playback(jobs, store, job):
     cancelled = Event()
     files, rows = [], []
     try:
+        jobs.stage(job, "run_original")
         for scenario in scenarios():
             with jobs.db.connect() as conn:
                 if jobs.latest_upload(conn, job.session_id) != source_id:
@@ -132,6 +134,9 @@ async def original_playback(jobs, store, job):
             rows.append({**row, "trajectory": item.id})
             jobs.progress(job, {"type": "CUSTOM", "name": "reference.simulating", "value": {
                 "source_id": source_id, "finished": len(rows),
+                "passed": sum(item["status"] == "passed" for item in rows),
+                "scenario_id": scenario.scenario_id, "status": row["status"],
+                "reason": (row["diagnostic"] or {}).get("reason"),
             }})
     except asyncio.CancelledError:
         cancelled.set()

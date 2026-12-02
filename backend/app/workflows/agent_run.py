@@ -1,6 +1,7 @@
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from time import monotonic_ns
 from typing import Protocol
 
 from pydantic import BaseModel, ValidationError
@@ -60,7 +61,7 @@ async def run_agent(
         for call in calls:
             name, call_id = call["name"], call["id"]
             audit({"type": "TOOL_CALL_START", "toolCallId": call_id, "toolCallName": name})
-            audit({"type": "TOOL_CALL_END", "toolCallId": call_id})
+            started = monotonic_ns()
             try:
                 if name == "submit_result" and result_schema:
                     output = result_schema.model_validate(call["input"])
@@ -78,7 +79,9 @@ async def run_agent(
                            "content": str(error)}
                 status = "failed"
             audit({"type": "CUSTOM", "name": "tool.status",
-                   "value": {"call_id": call_id, "name": name, "status": status}})
+                   "value": {"call_id": call_id, "name": name, "status": status,
+                             "duration_ms": (monotonic_ns() - started) // 1_000_000}})
+            audit({"type": "TOOL_CALL_END", "toolCallId": call_id})
             results.append(payload)
         if output is not None:
             return AgentResponse("", output)

@@ -38,21 +38,38 @@ test("opens the original drawing automatically and keeps its dimensions independ
   await expect(second).toHaveAttribute("aria-pressed", "true");
 });
 
-test("the conversation groups CAD activity and opens review comments on demand", async ({ page }) => {
+test("the conversation follows live tools, then exposes their history and review", async ({ page }) => {
+  const started = Date.UTC(2026, 11, 2, 12);
+  const meta = { jobId: "cad-job", attempt: 1 };
+  let releaseStream!: () => void;
+  const streamReady = new Promise<void>((resolve) => { releaseStream = resolve; });
+  let first = true;
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const snapshot = await (await route.fetch()).json();
-    const meta = { jobId: "cad-job", attempt: 1 };
     const events = [
       { type: "CUSTOM", name: "artifact.uploaded", value: { artifact_id: "part", revision_id: "source", kind: "step", filename: "housing.step" } },
       { type: "CUSTOM", name: "job.queued", value: { operation: "chat" }, metadata: meta },
-      { type: "RUN_STARTED", metadata: meta },
+      { type: "CUSTOM", name: "chat.message", value: { text: "Inspect this STEP", artifact_id: "part" }, metadata: meta },
+      { type: "RUN_STARTED", metadata: meta, timestamp: started },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "measuring" }, metadata: meta },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "planning" }, metadata: meta },
-      { type: "CUSTOM", name: "tool.status", value: { name: "submit_result", status: "completed" }, metadata: meta },
-      { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "internal-revision", kind: "original_drawing", source_id: "part" } },
-      { type: "RUN_FINISHED", metadata: meta },
+      { type: "TOOL_CALL_START", toolCallId: "private-call", toolCallName: "submit_result", metadata: meta, timestamp: started + 2600 },
     ];
     await route.fulfill({ json: { ...snapshot, last_seq: events.length, events: events.map((event, i) => ({ seq: i + 1, event })) } });
+  });
+  await page.route(/\/events\?/, async (route) => {
+    if (!first) return route.fulfill({ status: 204 });
+    first = false;
+    await streamReady;
+    const updates = [
+      { type: "CUSTOM", name: "tool.status", value: { call_id: "private-call", name: "submit_result", status: "completed", duration_ms: 600 }, metadata: meta },
+      { type: "TOOL_CALL_END", toolCallId: "private-call", metadata: meta },
+      { type: "CUSTOM", name: "cad.attempt", value: { attempt: 1, status: "passed", diagnostic: { distance_mm: 0.02 } }, metadata: meta },
+      { type: "CUSTOM", name: "review.requested", value: { review_id: "review", revision_id: "internal-revision", kind: "original_drawing", source_id: "part" } },
+      { type: "RUN_FINISHED", metadata: meta, timestamp: started + 3250 },
+    ];
+    await route.fulfill({ status: 200, contentType: "text/event-stream",
+      body: updates.map((event, i) => `id: ${i + 8}\ndata: ${JSON.stringify(event)}\n\n`).join("") });
   });
   let submitted: unknown;
   await page.route("**/commands", (route) => {
@@ -63,10 +80,18 @@ test("the conversation groups CAD activity and opens review comments on demand",
   const chat = page.getByRole("region", { name: "Conversation" });
   const activity = chat.locator("[data-job-id=cad-job]");
   await expect(activity).toHaveCount(1);
-  await expect(chat.getByText("Measure source geometry")).toBeHidden();
-  await activity.getByText("CAD agent").click();
-  await expect(chat.getByText("Measure source geometry")).toBeVisible();
-  await expect(chat.getByText("Check result")).toBeVisible();
+  await expect(activity).toHaveAttribute("data-state", "running");
+  await expect(activity.locator(".trace-current")).toContainText("Check result");
+  await expect(activity.getByText("Measure source geometry")).toBeVisible();
+  expect(await activity.evaluate((node) => node.previousElementSibling?.textContent)).toContain("Inspect this STEP");
+  releaseStream();
+
+  await expect(activity).toHaveAttribute("data-state", "completed");
+  await expect(activity.locator(".trace-meta time")).toHaveText("3.3 sec");
+  await expect(activity.getByText("Measured difference · 0.02 mm")).toBeVisible();
+  await activity.getByRole("button", { name: /Activity/ }).click();
+  await expect(activity.locator(".trace-step").getByText("Check result")).toHaveCount(1);
+  await expect(activity.locator(".trace-step").filter({ hasText: "Check result" })).toContainText("Completed");
   await expect(chat.getByText("submit_result")).toHaveCount(0);
   await expect(chat.getByText("internal-revision")).toHaveCount(0);
   const review = chat.locator(".review");
