@@ -32,5 +32,6 @@ async def cad_attempts(operation, *, max_attempts=None, audit=lambda _: None):
     return {**previous, "attempts": limit, "stop_reason": "attempt_limit"}
 
 
-async def solve(provider, content, tools, output, audit):
-    return await run_agent(provider, PROMPT, content, tools, result_schema=output, audit=audit)
+async def solve(provider, content, tools, output, audit, *, on_result_start=None):
+    return await run_agent(provider, PROMPT, content, tools, result_schema=output,
+                           audit=audit, on_result_start=on_result_start)

@@ -37,6 +37,7 @@ async def run_agent(
     provider: Provider, prompt: str, content: str | list, tools: tuple[Tool, ...],
     *, result_schema: type[BaseModel] | None = None,
     audit: Callable[[dict], None] = lambda _: None, max_turns: int = 12,
+    on_result_start: Callable[[], None] | None = None,
 ) -> AgentResponse:
     history = [{"role": "user", "content": content}]
     allowed = {tool.name: tool for tool in tools}
@@ -46,8 +47,12 @@ async def run_agent(
             "name": "submit_result", "description": "Submit the completed structured result.",
             "input_schema": result_schema.model_json_schema(),
         })
+    observe_result = getattr(provider, "complete_observing_result", None) if on_result_start else None
     for _ in range(max_turns):
-        reason, blocks = await provider.complete(prompt, list(history), specifications)
+        if observe_result is None:
+            reason, blocks = await provider.complete(prompt, list(history), specifications)
+        else:
+            reason, blocks = await observe_result(prompt, list(history), specifications, on_result_start)
         if reason == "max_tokens":
             raise ValueError("Claude reached the configured output limit")
         calls = [block for block in blocks if block["type"] == "tool_use"]

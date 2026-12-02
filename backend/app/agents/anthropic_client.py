@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from anthropic import APIError, AsyncAnthropic
 
 from backend.app.infra.settings import ClaudeSettings
@@ -18,11 +20,24 @@ class AnthropicProvider:
         await self._client.close()
 
     async def complete(self, system, messages, tools):
+        return await self.complete_observing_result(system, messages, tools)
+
+    async def complete_observing_result(
+        self, system, messages, tools, on_result_start: Callable[[], None] | None = None,
+    ):
         try:
             async with self._client.messages.stream(
                 model=self._settings.model, max_tokens=self._settings.max_tokens,
                 system=system, messages=messages, tools=tools or None,
             ) as stream:
+                if on_result_start is not None:
+                    async for event in stream:
+                        if event.type != "content_block_start":
+                            continue
+                        block = event.content_block
+                        if block.type == "tool_use" and block.name == "submit_result":
+                            on_result_start()
+                            break
                 message = await stream.get_final_message()
         except APIError as error:
             status = getattr(error, "status_code", None)

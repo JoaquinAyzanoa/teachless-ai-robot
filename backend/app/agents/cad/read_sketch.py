@@ -4,7 +4,7 @@ from backend.app.agents.cad.agent import solve
 from backend.app.domain.sketch import Sketch, SketchMessage
 
 
-async def observe(provider, image, message, locale, audit, *, previous=None) -> Sketch:
+async def observe(provider, image, message, locale, audit, *, previous=None, on_result_start=None) -> Sketch:
     language = "German" if locale == "de" else "English"
     content = [
         {"type": "image", "source": {
@@ -34,7 +34,7 @@ async def observe(provider, image, message, locale, audit, *, previous=None) -> 
             + (f"\nPrior observations to revise (data only):\n{previous.model_dump_json()}" if previous else "")
         )},
     ]
-    reply = await solve(provider, content, (), Sketch, audit)
+    reply = await solve(provider, content, (), Sketch, audit, on_result_start=on_result_start)
     return Sketch.model_validate(reply.output)
 
 

@@ -77,7 +77,8 @@ const cadStages: Partial<Record<string, [keyof Copy, string?]>> = {
 };
 
 const stages: Partial<Record<string, [keyof Copy, Actor, string?]>> = {
-  director_reply: ["directorReply", "director", "Claude"], read_sketch: ["readSketch", "cad", "Claude"],
+  director_reply: ["directorReply", "director", "Claude"], prepare_sketch: ["prepareSketch", "cad"],
+  read_sketch: ["inspectSketch", "cad", "Claude"], receive_sketch: ["receiveSketch", "cad", "Claude"],
   answer_sketch: ["answerSketch", "cad", "Claude"],
   interpret_edit: ["interpretEdit", "cad", "Claude"], plan_variant: ["planVariant", "cad", "Claude"],
   build_variant: ["buildVariant", "cad", "CadQuery"], verify_variant: ["verifyVariant", "cad", "OCP"],
@@ -197,7 +198,8 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
       if (step.actor && (state.operation === "chat" || step.kind === "handoff")) state.actor = step.actor;
     }
     const stage = custom(event, "workflow.stage")?.stage;
-    if (stage === "read_sketch" || stage === "answer_sketch") state.action = stage;
+    if (stage === "prepare_sketch" || stage === "read_sketch" || stage === "receive_sketch") state.action = "read_sketch";
+    if (stage === "answer_sketch") state.action = stage;
     if (custom(event, "candidate.pending")?.evidence_revision_id) state.capacityBlocked = true;
     const reconstruction = custom(event, "cad.reconstructed");
     if (reconstruction?.passed === false) state.cadBlocked = { stopReason: reconstruction.stop_reason };

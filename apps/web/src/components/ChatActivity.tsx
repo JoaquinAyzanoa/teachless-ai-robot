@@ -31,6 +31,23 @@ function duration(ms: number, locale: Locale) {
   return new Intl.NumberFormat(locale, { style: "unit", unit: "second", maximumFractionDigits: 1 }).format(ms / 1000);
 }
 
+function TraceTime({ started, ended, active, locale }: {
+  started: number; ended?: number; active: boolean; locale: Locale;
+}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active, started]);
+
+  const elapsed = active ? Math.floor(Math.max(0, now - started) / 1000) * 1000 : (ended ?? started) - started;
+  return active || elapsed >= 100
+    ? <time className="trace-time" dateTime={`PT${elapsed / 1000}S`}>{duration(elapsed, locale)}</time>
+    : null;
+}
+
 const outcomeLabels: Record<Outcome, keyof Copy> = {
   running: "working", completed: "complete", failed: "failure", inconclusive: "needsAdjustment",
   interrupted: "interrupted",
@@ -110,7 +127,6 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
   const { id, actor, state, steps, progress } = activity;
   const [disclosure, setDisclosure] = useState<boolean>();
   const active = state === "running" || state === "cancelling";
-  const elapsed = activity.started != null && activity.ended != null ? activity.ended - activity.started : undefined;
   const last = steps[steps.length - 1];
   const current = active && !progress && last && last.seq >= (activity.runStartSeq ?? 0)
     && (last.kind === "stage" || last.outcome === "running") ? last : undefined;
@@ -139,10 +155,9 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
         {assignee ? <span className="trace-assignment">{copy.assignedTo} <Assignee actor={assignee} copy={copy} /></span>
           : copy[actorLabels[actor]] !== title && <span>{copy[actorLabels[actor]]}</span>}
       </div>
-      <div className="trace-meta" aria-live="polite">
-        <span className="trace-status"><span aria-hidden="true" />{stateText}</span>
-        {elapsed !== undefined && elapsed >= 100 &&
-          <time className="trace-time" dateTime={`PT${elapsed / 1000}S`}>{duration(elapsed, locale)}</time>}
+      <div className="trace-meta">
+        <span className="trace-status" aria-live="polite"><span aria-hidden="true" />{stateText}</span>
+        {activity.started != null && <TraceTime started={activity.started} ended={activity.ended} active={active} locale={locale} />}
       </div>
     </div>
     {(current || progress) && <div className="trace-current" aria-live="polite" aria-atomic="true">

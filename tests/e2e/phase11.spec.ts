@@ -42,6 +42,7 @@ test("opens the original drawing automatically and keeps its dimensions independ
 
 test("the conversation follows live tools, then exposes their history and review", async ({ page }) => {
   const started = Date.UTC(2026, 11, 2, 12);
+  await page.clock.install({ time: started + 2600 });
   const meta = { jobId: "cad-job", attempt: 1 };
   let releaseStream!: () => void;
   const streamReady = new Promise<void>((resolve) => { releaseStream = resolve; });
@@ -95,6 +96,12 @@ test("the conversation follows live tools, then exposes their history and review
   await expect(activity.locator(".trace-step[data-kind=handoff]")).toHaveText("Director assigned this task to CAD Agent");
   await expect(activity.locator(".trace-current")).toContainText("Check result");
   await expect(activity.getByText("Measure source geometry")).toBeVisible();
+  const timer = activity.locator(".trace-meta time");
+  await expect(timer).toHaveText(/^\d+ sec$/);
+  const elapsedWhileRunning = await timer.getAttribute("dateTime");
+  await page.clock.fastForward(1000);
+  await expect(timer).not.toHaveAttribute("dateTime", elapsedWhileRunning!);
+  await expect(activity).toHaveAttribute("data-state", "running");
   expect(await activity.evaluate((node) => node.previousElementSibling?.textContent)).toContain("Inspect this STEP");
   releaseStream();
 

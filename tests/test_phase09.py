@@ -2,13 +2,19 @@ import asyncio
 import io
 import json
 
+import httpx2
 import pytest
+from anthropic import AsyncAnthropic
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 
+from backend.app.agents import anthropic_client
 from backend.app.api.catalog import service_jobs
+from backend.app.api.events import frame
 from backend.app.api.main import app
 from backend.app.domain.sketch import Numeric, Sketch, Unknown
+from backend.app.infra.settings import ClaudeSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.jobs import Conflict
 from backend.app.tools.sketch import orient
@@ -49,6 +55,78 @@ def test_upload_accepts_a_jpeg_with_an_auxiliary_image(tmp_path, monkeypatch):
 
     row = service_jobs().artifact(session_id, data["artifact_id"])
     assert orient(ArtifactStore(tmp_path).path(row["path"]), tmp_path / "oriented.png") == (90, 50)
+
+
+def test_photo_progress_reaches_event_feed_before_claude_finishes(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    client = TestClient(app)
+    session = client.post("/api/v1/sessions",
+                          json={"robot_id": "arm-a", "program_id": "load-a"}).json()["session_id"]
+    photo = io.BytesIO()
+    Image.new("RGB", (90, 50)).save(photo, "PNG")
+    upload = client.post(f"/api/v1/sessions/{session}/uploads",
+                         files={"file": ("drawing.png", photo.getvalue())}).json()
+    jobs = service_jobs()
+    assert jobs.claim() is None
+    jobs.submit(session, "read", "chat", {"message": "Read drawing", "artifact_id": upload["artifact_id"]}, None)
+    job = jobs.claim()
+    store = ArtifactStore(tmp_path)
+
+    def chunk(kind, **fields):
+        return f"event: {kind}\ndata: {json.dumps(dict(type=kind, **fields))}\n\n".encode()
+
+    async def verify():
+        started, send_tool, tool_sent, finish = (asyncio.Event() for _ in range(4))
+
+        class VisionStream(httpx2.AsyncByteStream):
+            async def __aiter__(self):
+                yield chunk("message_start", message={"id": "vision", "type": "message", "role": "assistant",
+                            "model": "test", "content": [], "usage": {"input_tokens": 30, "output_tokens": 0}})
+                started.set()
+                await send_tool.wait()
+                yield chunk("content_block_start", index=0, content_block={
+                    "type": "tool_use", "id": "observations", "name": "submit_result", "input": {},
+                })
+                tool_sent.set()
+                await finish.wait()
+                yield chunk("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps({
+                    "views": ["top"], "observations": [{"kind": "unknown", "field_id": "width", "feature_id": "part",
+                        "label": "Part width", "region": {"xmin": .1, "ymin": .1, "xmax": .2, "ymax": .2}}],
+                })})
+                yield chunk("content_block_stop", index=0)
+                yield chunk("message_delta", delta={"stop_reason": "tool_use"}, usage={"output_tokens": 30})
+                yield chunk("message_stop")
+
+        transport = httpx2.MockTransport(lambda _: httpx2.Response(200, stream=VisionStream(),
+                                         headers={"Content-Type": "text/event-stream"}))
+        monkeypatch.setattr(anthropic_client, "AsyncAnthropic", lambda **kwargs: AsyncAnthropic(
+            **kwargs, http_client=httpx2.AsyncClient(transport=transport),
+        ))
+        provider = anthropic_client.AnthropicProvider(ClaudeSettings.model_construct(
+            api_key=SecretStr("test"), model="test", max_tokens=500,
+        ))
+
+        def stages():
+            live = [json.loads(frame(row).split("\ndata: ", 1)[1]) for row in jobs.events(session)]
+            assert not any(e["type"] == "RUN_FINISHED" or e.get("name") == "sketch.ready" for e in live)
+            return [e["value"]["stage"] for e in live if e.get("name") == "workflow.stage"]
+
+        try:
+            task = asyncio.create_task(run_job(jobs, store, job, provider))
+            await asyncio.wait_for(started.wait(), 3)
+            assert stages() == ["prepare_sketch", "read_sketch"]
+            send_tool.set()
+            await asyncio.wait_for(tool_sent.wait(), 3)
+            assert stages() == ["prepare_sketch", "read_sketch", "receive_sketch"]
+            finish.set()
+            assert publish(jobs, job, await task) == "completed"
+            assert jobs.events(session)[-2]["payload"]["value"]["missing"][0]["label"] == "Part width"
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await provider.close()
+
+    asyncio.run(verify())
 
 
 @pytest.mark.parametrize("reply_in_chat", [False, True])

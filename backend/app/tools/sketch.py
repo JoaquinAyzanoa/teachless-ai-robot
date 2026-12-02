@@ -52,11 +52,12 @@ async def analyze_photo(
                     return replace(result, events=(*result.events, {"type": "CUSTOM", "name": "chat.reply",
                                    "value": {"text": interpreted.question.strip(), "author": "cad"}}))
                 return result
-    jobs.stage(job, "read_sketch")
+    jobs.stage(job, "prepare_sketch")
     path = store.attempt_dir(job.id, job.attempt) / "oriented.png"
     width, height = await asyncio.to_thread(orient, store.path(source["path"]), path)
+    jobs.stage(job, "read_sketch")
     sketch = await observe(provider, path.read_bytes(), job.payload["message"], locale,
-                           audit, previous=previous)
+                           audit, previous=previous, on_result_start=lambda: jobs.stage(job, "receive_sketch"))
     oriented = store.seal(path, source["revision"], "png")
     return sketch_publication(
         store, job, sketch, oriented.id, source["id"], (width, height),
