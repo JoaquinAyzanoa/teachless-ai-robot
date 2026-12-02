@@ -58,3 +58,27 @@ test("accepting a variant keeps CAD open until the technician explicitly starts 
   await expect(chat.getByText("I finished editing. Analyze the plant rules.")).toBeVisible();
   expect(actions).toHaveLength(3);
 });
+
+test("the rules handoff names the recipient in the collapsed activity and in its history", async ({ page }) => {
+  const metadata = { jobId: "rules-job", attempt: 1 };
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const snapshot = await (await route.fetch()).json();
+    const events = [
+      { type: "CUSTOM", name: "job.queued", value: { operation: "discover_rules" }, metadata },
+      { type: "RUN_STARTED", metadata },
+      { type: "CUSTOM", name: "workflow.handoff", value: { role: "reglas" }, metadata },
+      { type: "CUSTOM", name: "rules.analyzing", value: { program_count: 7 }, metadata },
+      { type: "RUN_FINISHED", metadata },
+    ];
+    await route.fulfill({ json: { ...snapshot, context: { ...snapshot.context, locale: "de" }, last_seq: events.length,
+      events: events.map((event, index) => ({ seq: index + 1, event })) } });
+  });
+  await page.route(/\/events\?/, (route) => route.fulfill({ status: 204 }));
+  await page.goto("/");
+  const activity = page.locator("[data-job-id=rules-job]");
+  const disclosure = activity.getByRole("button", { name: /Aktivität/ });
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(activity.locator(".trace-assignment")).toHaveText("Zugewiesen an Regel-Agent");
+  await disclosure.click();
+  await expect(activity.locator(".trace-step[data-kind=handoff]")).toHaveText("Direktor delegiert die Aufgabe an Regel-Agent");
+});

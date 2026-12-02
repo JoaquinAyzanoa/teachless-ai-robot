@@ -72,6 +72,10 @@ function CadQueryCode({ session, artifactId, copy }: { session: string; artifact
   </details>;
 }
 
+function Assignee({ actor, copy }: { actor: Actor; copy: Copy }) {
+  return <span className="trace-assignee" data-actor={actor}>{copy[actorLabels[actor]]}</span>;
+}
+
 function StepRow({ step, copy, locale, session, onEvidence }: {
   step: Step; copy: Copy; locale: Locale; session: string; onEvidence: (target: EvidenceTarget) => void;
 }) {
@@ -81,9 +85,10 @@ function StepRow({ step, copy, locale, session, onEvidence }: {
     <span className="trace-step-icon"><TraceIcon name={step.kind} size={14} /></span>
     <div className="trace-step-content">
       <div className="trace-step-line">
-        <span className="trace-step-title">{step.label}</span>
+        <span className="trace-step-title">{step.label}{step.kind === "handoff" && step.actor && <>
+          {" "}<Assignee actor={step.actor} copy={copy} />
+        </>}</span>
         {step.engine && <span className="trace-engine">{step.engine}</span>}
-        {step.kind === "handoff" && <span className="trace-engine">{copy.director}</span>}
         {outcome && <span className="trace-outcome">{outcome}</span>}
         {step.duration !== undefined && step.duration >= 100 &&
           <time className="trace-time" dateTime={`PT${step.duration / 1000}S`}>{duration(step.duration, locale)}</time>}
@@ -112,6 +117,7 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
   const history = current ? steps.slice(0, -1) : steps;
   const open = disclosure ?? active;
   const expandable = history.length > 0 || !!activity.error;
+  const assignee = steps.find((step) => step.kind === "handoff" && step.seq >= (activity.runStartSeq ?? 0))?.actor;
   const title = traceTitle(activity, copy);
   const capacityBlocked = state === "completed" && activity.capacityBlocked;
   const stateText = capacityBlocked ? copy.needsAdjustment : traceStatus(state, copy);
@@ -127,7 +133,8 @@ export function ChatActivity({ activity, copy, locale, session, invoke, onEviden
       <span className="trace-actor-icon" data-actor={actor}><TraceIcon name={actor} size={19} /></span>
       <div className="trace-heading">
         <strong>{title}</strong>
-        {copy[actorLabels[actor]] !== title && <span>{copy[actorLabels[actor]]}</span>}
+        {assignee ? <span className="trace-assignment">{copy.assignedTo} <Assignee actor={assignee} copy={copy} /></span>
+          : copy[actorLabels[actor]] !== title && <span>{copy[actorLabels[actor]]}</span>}
       </div>
       <div className="trace-meta" aria-live="polite">
         <span className="trace-status"><span aria-hidden="true" />{stateText}</span>

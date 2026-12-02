@@ -68,7 +68,7 @@ function actorFor(operation?: string): Actor {
 }
 
 const cadStages: Partial<Record<string, [keyof Copy, string?]>> = {
-  assigned: ["cadAssigned"], measuring: ["geometryCheck", "CadQuery · OCP"], planning: ["cadPlanning", "Claude"],
+  measuring: ["geometryCheck", "CadQuery · OCP"], planning: ["cadPlanning", "Claude"],
   building: ["cadBuilding", "CadQuery"], verifying: ["cadComparing", "OCP"], drawing: ["cadDrawing", "OCP · SVG"],
 };
 
@@ -109,15 +109,13 @@ function cadDetails(diagnostic: unknown, copy: Copy): string[] | undefined {
 
 function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
   const cadStage = custom(event, "cad.stage")?.stage as string | undefined;
-  const cad = cadStage && cadStages[cadStage];
-  if (cad) return { seq, kind: cadStage === "assigned" ? "handoff" : "stage", label: copy[cad[0]],
-    actor: "cad", engine: cad[1] };
-
   const role = custom(event, "workflow.handoff")?.role;
-  if (role === "cad" || role === "reglas") {
-    return { seq, kind: "handoff", label: role === "cad" ? copy.actorCadAssigned : copy.actorRulesAssigned,
-      actor: role === "cad" ? "cad" : "rules" };
+  if (cadStage === "assigned" || role === "cad" || role === "reglas") {
+    return { seq, kind: "handoff", label: copy.directorAssignedTo,
+      actor: role === "reglas" ? "rules" : "cad" };
   }
+  const cad = cadStage && cadStages[cadStage];
+  if (cad) return { seq, kind: "stage", label: copy[cad[0]], actor: "cad", engine: cad[1] };
   const stage = custom(event, "workflow.stage")?.stage as string | undefined;
   const operation = stage && stages[stage];
   if (operation) return { seq, kind: "stage", label: copy[operation[0]], actor: operation[1], engine: operation[2] };

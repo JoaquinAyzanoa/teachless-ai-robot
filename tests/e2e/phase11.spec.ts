@@ -59,6 +59,7 @@ test("the conversation follows live tools, then exposes their history and review
       { type: "CUSTOM", name: "job.queued", value: { operation: "chat" }, metadata: meta },
       { type: "CUSTOM", name: "chat.message", value: { text: "Inspect this STEP", artifact_id: "part" }, metadata: meta },
       { type: "RUN_STARTED", metadata: meta, timestamp: started },
+      { type: "CUSTOM", name: "cad.stage", value: { stage: "assigned" }, metadata: meta },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "measuring" }, metadata: meta },
       { type: "CUSTOM", name: "cad.stage", value: { stage: "planning" }, metadata: meta },
       { type: "TOOL_CALL_START", toolCallId: "private-call", toolCallName: "submit_result", metadata: meta, timestamp: started + 2600 },
@@ -78,7 +79,7 @@ test("the conversation follows live tools, then exposes their history and review
       { type: "RUN_FINISHED", metadata: meta, timestamp: started + 3250 },
     ];
     await route.fulfill({ status: 200, contentType: "text/event-stream",
-      body: updates.map((event, i) => `id: ${i + 8}\ndata: ${JSON.stringify(event)}\n\n`).join("") });
+      body: updates.map((event, i) => `id: ${i + 9}\ndata: ${JSON.stringify(event)}\n\n`).join("") });
   });
   let submitted: unknown;
   await page.route("**/commands", (route) => {
@@ -90,12 +91,16 @@ test("the conversation follows live tools, then exposes their history and review
   const activity = chat.locator("[data-job-id=cad-job]");
   await expect(activity).toHaveCount(1);
   await expect(activity).toHaveAttribute("data-state", "running");
+  await expect(activity.locator(".trace-assignment")).toHaveText("Assigned to CAD Agent");
+  await expect(activity.locator(".trace-step[data-kind=handoff]")).toHaveText("Director assigned this task to CAD Agent");
   await expect(activity.locator(".trace-current")).toContainText("Check result");
   await expect(activity.getByText("Measure source geometry")).toBeVisible();
   expect(await activity.evaluate((node) => node.previousElementSibling?.textContent)).toContain("Inspect this STEP");
   releaseStream();
 
   await expect(activity).toHaveAttribute("data-state", "completed");
+  await expect(activity.locator(".trace-assignment")).toBeVisible();
+  await expect(activity.locator(".trace-step[data-kind=handoff]")).toHaveCount(0);
   await expect(activity.locator(".trace-meta time")).toHaveText("3.3 sec");
   await expect(activity.getByText("Measured difference · 0.02 mm")).toBeVisible();
   await activity.getByRole("button", { name: /Activity/ }).click();

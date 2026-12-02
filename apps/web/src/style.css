@@ -70,12 +70,15 @@ label { display: grid; gap: 5px; }
 .trace-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; align-items: center; }
 .trace-actor-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px;
   color: #2b5f9a; background: #e8f1fe; }
-.trace-actor-icon[data-actor=rules] { color: #59429b; background: #eee9fb; }
+.trace-actor-icon[data-actor=rules], .trace-assignee[data-actor=rules] { color: #59429b; background: #eee9fb; }
 .trace-actor-icon[data-actor=simulator] { color: #0e6d70; background: #e5f4f3; }
 .trace-actor-icon[data-actor=system] { color: #48607e; background: #eaf0f8; }
 .trace-heading { display: grid; align-content: center; gap: 2px; min-width: 0; }
 .trace-heading strong { color: var(--navy); font-size: .9rem; }
 .trace-heading > span { font-size: .74rem; color: #4d627e; }
+.trace-assignee { display: inline-block; padding: 2px 6px; border-radius: 5px; font-size: .74rem;
+  font-weight: 650; color: #225d9e; background: #e8f1fe; white-space: nowrap; }
+.trace-assignment .trace-assignee { margin-inline-start: 2px; }
 .trace-meta { display: flex; align-items: flex-end; justify-content: center; flex-direction: column; gap: 4px; }
 .trace-status { display: inline-flex; align-items: center; gap: 5px; font-size: .71rem; font-weight: 650;
   color: #4d6079; background: #ebf1f8; border-radius: 6px; padding: 4px 6px; white-space: nowrap; }
