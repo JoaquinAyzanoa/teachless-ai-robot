@@ -18,7 +18,7 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   evidence: EvidenceTarget | null; closeEvidence: () => void;
   onDimension: (drawing: Drawing, dimension: Dimension) => void;
 }) {
-  const meshId = events.map(({ event }) => custom(event, "mesh.ready"))
+  const originalMeshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
   const previewJob = events.find(({ event }) => {
     const queued = custom(event, "job.queued");
@@ -33,28 +33,11 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
   const [error, setError] = useState(false);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
+  const [variantOpen, setVariantOpen] = useState(false);
   const [playingOriginal, setPlayingOriginal] = useState(false);
   const [showScenarios, setShowScenarios] = useState(false);
   const [support, setSupport] = useState("base0");
   const [bindingError, setBindingError] = useState(false);
-
-  useEffect(() => {
-    setFace(null);
-    setComparisonOpen(false);
-    setPlayingOriginal(false);
-    setError(false);
-    if (!meshId) return;
-    const controller = new AbortController();
-    fetch(artifactUrl(session, meshId), { signal: controller.signal }).then((response) => {
-      if (!response.ok) throw new Error("Mesh is unavailable");
-      return response.json();
-    }).then((data: MeshData) => {
-      if (!controller.signal.aborted) setMesh({ id: meshId, data });
-    }).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [meshId, session]);
 
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
@@ -78,6 +61,23 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id) as Batch | undefined;
   const simulationProgress = [...events].reverse().map(({ event }) => custom(event, "simulation.progress"))
     .find((value) => value?.program_revision && value.program_revision === program?.revision_id);
+  const meshId = variantOpen && variant ? variant.mesh_id : originalMeshId;
+  useEffect(() => {
+    setFace(null);
+    setError(false);
+    if (!meshId) return;
+    const controller = new AbortController();
+    fetch(artifactUrl(session, meshId), { signal: controller.signal }).then((response) => {
+      if (!response.ok) throw new Error("Mesh is unavailable");
+      return response.json();
+    }).then((data: MeshData) => {
+      if (!controller.signal.aborted) setMesh({ id: meshId, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, [meshId, session]);
+
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
     <div className="actions">
@@ -96,12 +96,23 @@ export function Workspace({ copy, session, attachment, events, sketchFocus, revi
       : attachment ? <div className="artifact">
       <div className="artifact-header">
         <strong>{attachment.filename}</strong>
-        <span>{copy.original} · {attachment.revision_id.slice(0, 15)}</span>
+        <span>{variantOpen && variant ? copy.variant : copy.original} ·
+          {" "}{(variantOpen && variant ? variant.revision_id : attachment.revision_id).slice(0, 15)}</span>
         {face && <span>{copy.face} {face}</span>}
         {original && <button onClick={() => setPlayingOriginal(!playingOriginal)}>
           {playingOriginal ? copy.showSource : copy.playOriginal}
         </button>}
-        {drawing && <button onClick={() => setDrawingOpen(!drawingOpen)}>
+        {variant && <button onClick={() => {
+          setVariantOpen(!variantOpen);
+          setDrawingOpen(false);
+          setPlayingOriginal(false);
+          setComparisonOpen(false);
+        }}>{variantOpen ? copy.showSource : copy.showVariant}</button>}
+        {drawing && <button onClick={() => {
+          setDrawingOpen(!drawingOpen);
+          setPlayingOriginal(false);
+          setComparisonOpen(false);
+        }}>
           {drawingOpen ? copy.showSource : copy.showDrawing}
         </button>}
         {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>

@@ -10,7 +10,7 @@ from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
 from backend.app.tools.cell import scenarios
 from backend.app.tools.robotics.scene import model_for
-from backend.app.tools.robotics.scenario import run_scenario
+from backend.app.tools.robotics.scenario import run_scenario, trace_digest
 from backend.app.tools.robotics.trajectory import serialize_playback
 from backend.app.workflows.publish import Publication
 
@@ -29,6 +29,8 @@ def load_program(jobs, store, session, artifact_id):
 
 
 async def validate_batch(jobs, store, job):
+    from backend.app.workflows.release import cell_digest
+
     program_id = job.payload["artifact_id"]
     program = load_program(jobs, store, job.session_id, program_id)
     if program.geometry_revision != job.source_revision:
@@ -48,7 +50,9 @@ async def validate_batch(jobs, store, job):
             path.write_text(json.dumps(playback, allow_nan=False, separators=(",", ":")))
             item = store.seal(path, program.revision, "trajectory")
             files.append(item)
-            rows.append({**row, "trajectory": item.id})
+            rows.append({**row, "trajectory": item.id, "trace_digest": trace_digest(trajectory),
+                         "program_revision": program.revision, "profile_id": program.profile_id,
+                         "cell_version": program.cell_version})
             jobs.progress(job, {"type": "CUSTOM", "name": "simulation.progress", "value": {
                 "batch_id": batch_id, "program_revision": program.revision,
                 "finished": index + 1, "passed": sum(r["status"] == "passed" for r in rows),
@@ -64,7 +68,8 @@ async def validate_batch(jobs, store, job):
                       "reason": "Raise the carried part before turning and retract along the tool axis."}
     report = {
         "batch_id": batch_id, "program_revision": program.revision, "program_id": program_id,
-        "cell_version": program.cell_version, "geometry_revision": program.geometry_revision,
+        "cell_version": program.cell_version, "cell_digest": cell_digest(),
+        "geometry_revision": program.geometry_revision,
         "profile_id": program.profile_id, "scenario_ids": [s.scenario_id for s in scenarios()],
         "results": rows, "proposal": correction,
     }

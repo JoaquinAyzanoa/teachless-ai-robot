@@ -9,8 +9,8 @@ class Database:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
-            script = Path(__file__).with_name("migrations") / "001_session.sql"
-            conn.executescript(script.read_text())
+            for script in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
+                conn.executescript(script.read_text())
 
     @contextmanager
     def connect(self):

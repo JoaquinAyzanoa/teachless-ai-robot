@@ -55,6 +55,23 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                         summary = f'{value["label"]}: {value["before_mm"]} → {value["after_mm"]} mm.'
                     remember_event(conn, session, seq, role="cad", kind="measurement",
                                    subject_id=value["source_id"], summary=summary, revision=revision)
+                if event.get("name") == "release.ready":
+                    value = event["value"]
+                    conn.execute(
+                        """INSERT INTO releases (
+                           id,session_id,candidate_revision,geometry_revision,batch_artifact_id,
+                           replay_artifact_id,program_artifact_id,digest) VALUES(?,?,?,?,?,?,?,?)""",
+                        (value["review_id"], job.session_id, value["candidate_revision"],
+                         value["geometry_revision"], value["batch_artifact_id"],
+                         value["replay_artifact_id"], value["program_artifact_id"], value["program_digest"]),
+                    )
+                if event.get("name") == "simulation.completed":
+                    from backend.app.workflows.release import all_scenarios_passed
+
+                    value = event["value"]
+                    if all_scenarios_passed(value["scenario_ids"], value["results"]):
+                        jobs.enqueue(conn, job.session_id, f"release:{value['artifact_id']}", "prepare_release",
+                                     {"artifact_id": value["artifact_id"]}, job.source_revision)
                 if event.get("name") == "candidate.ready":
                     value = event["value"]
                     jobs.enqueue(conn, job.session_id, f"simulate:{value['artifact_id']}", "validate_batch",

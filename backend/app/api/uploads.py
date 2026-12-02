@@ -13,7 +13,7 @@ from backend.app.storage.artifacts import ArtifactStore
 router = APIRouter(prefix="/api/v1/sessions")
 MAX_BYTES = 24 * 1024 * 1024
 MIMES = {"step": "model/step", "png": "image/png", "jpeg": "image/jpeg",
-         "webp": "image/webp", "drawing": "image/svg+xml", "drawing_map": "application/json", "mesh": "application/json", "sketch": "application/json", "rule_proposals": "application/json", "rule_set": "application/json", "trajectory": "application/json"}
+         "webp": "image/webp", "drawing": "image/svg+xml", "drawing_map": "application/json", "mesh": "application/json", "sketch": "application/json", "rule_proposals": "application/json", "rule_set": "application/json", "trajectory": "application/json", "program_candidate": "application/json"}
 
 
 def identify(path: Path) -> str:
@@ -68,6 +68,8 @@ def upload(session_id: str, file: UploadFile):
 def artifact(session_id: str, artifact_id: str):
     try:
         row = service_jobs().artifact(session_id, artifact_id)
+        if row["kind"] in {"release_program", "replay_proof"}:
+            raise KeyError(artifact_id)
         path = ArtifactStore(ServiceSettings().data_dir).path(row["path"])
     except (KeyError, FileNotFoundError, ValueError) as error:
         raise HTTPException(404, "Artifact not found") from error

@@ -1,6 +1,9 @@
+from collections.abc import Awaitable, Callable
+
 from backend.app.agents.director.dispatch import Supervisor
 from backend.app.workflows.agent_run import run_agent
 from backend.app.workflows.ports import Assignment, Role, SpecialistResult
+from backend.app.workflows.publish import Publication
 from backend.app.workflows.reviews import validate_assignment
 
 PROMPT = (
@@ -17,6 +20,30 @@ async def delegate(
 ) -> SpecialistResult:
     validate_assignment(role, assignment, approved_revision)
     return await supervisor.run(role, assignment, specialists)
+
+
+class WorkflowSpecialist:
+    def __init__(self, handle: Callable[[], Awaitable[Publication]]):
+        self._handle = handle
+
+    async def run(self, assignment: Assignment) -> SpecialistResult:
+        publication = await self._handle()
+        return SpecialistResult(
+            assignment.job_id, assignment.source_revision, "completed",
+            tuple(artifact.id for artifact in publication.artifacts), publication.detail, publication,
+        )
+
+
+async def finish_specialist(role, job, approved_revision, handle) -> Publication:
+    artifact_id = job.payload.get("artifact_id")
+    assignment = Assignment(job.id, job.source_revision or "", (artifact_id,) if artifact_id else (),
+                            job.operation)
+    result = await delegate(
+        Supervisor(), role, assignment, {role: WorkflowSpecialist(handle)}, approved_revision,
+    )
+    if result.publication is None:
+        raise ValueError(result.diagnostic or result.status)
+    return result.publication
 
 
 async def reply(provider, message, locale, *, context=(), tools=(), audit=lambda _: None):

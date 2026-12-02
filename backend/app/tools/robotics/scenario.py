@@ -1,5 +1,7 @@
 """Simulate and inspect one scenario against the demo profile."""
 
+import hashlib
+import json
 from copy import deepcopy
 from math import ceil
 
@@ -92,3 +94,8 @@ def run_scenario(program, model, scenario, *, abort=None):
         "diagnostic": result.diagnostic, "minimum_mm": check.clearance.minimum,
         "samples": check.samples, "maximum_sample_motion_mm": check.max_motion_mm,
     }
+
+
+def trace_digest(trajectory):
+    payload = json.dumps(trajectory.steps, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()

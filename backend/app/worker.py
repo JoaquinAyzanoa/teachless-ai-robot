@@ -5,7 +5,7 @@ import fcntl
 import json
 
 from backend.app.agents.anthropic_client import AnthropicProvider, ProviderUnavailable
-from backend.app.agents.director.agent import reply
+from backend.app.agents.director.agent import finish_specialist, reply
 from backend.app.infra.settings import ClaudeSettings, SemvecSettings, ServiceSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
@@ -14,6 +14,10 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "prepare_release":
+        from backend.app.workflows.release import prepare_release
+
+        return await prepare_release(jobs, store, job)
     if job.operation == "validate_batch":
         from backend.app.workflows.validate_batch import validate_batch
 
@@ -34,44 +38,10 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.workflows.compile_candidate import correct_rule
 
         return correct_rule(jobs, store, job)
-    if job.operation == "discover_rules":
-        if provider is None:
-            raise RuntimeError("Claude provider is unavailable")
-        from backend.app.agents.reglas.discover import discover
-
-        with jobs.db.connect() as conn:
-            context = json.loads(jobs.session_row(conn, job.session_id)["context_json"])
-        notes = await memory(job, "reglas", "History rules and examples", context) if memory else []
-        if notes:
-            jobs.progress(job, {"type": "CUSTOM", "name": "memory.consulted", "value": {
-                "role": "reglas", "memory_ids": [item.memory_id for item in notes],
-            }})
-        return await discover(jobs, store, job, provider,
-                              [f"{item.memory_id}: {item.summary}" for item in notes],
-                              context.get("locale"))
     if job.operation == "review_rules":
         from backend.app.workflows.review_rules import review_rules
 
         return review_rules(jobs, store, job)
-    if job.operation == "edit_parameter":
-        from backend.app.workflows.edit_selection import edit
-
-        if provider is None:
-            raise RuntimeError("Claude provider is unavailable")
-        return await edit(jobs, store, job, provider)
-    if job.operation == "build_original":
-        if provider is None:
-            raise RuntimeError("Claude provider is unavailable")
-        from backend.app.agents.cad.reconstruct import reconstruct
-
-        with jobs.db.connect() as conn:
-            session_context = json.loads(jobs.session_row(conn, job.session_id)["context_json"])
-        source = jobs.artifact(job.session_id, job.payload["artifact_id"])
-        observations = await memory(job, "cad", "Reconstruct the submitted part", session_context) if memory else []
-        return await reconstruct(
-            jobs, store, job, source, provider,
-            context=[f"{item.memory_id}: {item.summary}" for item in observations],
-        )
     if job.operation == "answer_fields":
         from backend.app.tools.sketch import complete_fields
 
@@ -80,36 +50,57 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.tools.geometry import preview_step
 
         return await preview_step(jobs, store, job)
-    if job.operation == "chat":
+    if job.operation in {"discover_rules", "edit_parameter", "build_original", "chat"}:
         if provider is None:
             raise RuntimeError("Claude provider is unavailable")
         with jobs.db.connect() as conn:
             session = jobs.session_row(conn, job.session_id)
         context = json.loads(session["context_json"])
+        locale = context.get("locale")
+        revision = session["active_revision"]
+        message = job.payload.get("message", "Inspect the current geometry")
+
+        async def notes(role, query):
+            observations = await memory(job, role, query, context) if memory else []
+            if observations:
+                jobs.progress(job, {"type": "CUSTOM", "name": "memory.consulted", "value": {
+                    "role": role, "memory_ids": [item.memory_id for item in observations],
+                }})
+            return [f"{item.memory_id}: {item.summary}" for item in observations]
+
+        if job.operation == "discover_rules":
+            from backend.app.agents.reglas.discover import discover
+
+            prior = await notes("reglas", "History rules and counterexamples")
+            return await finish_specialist(
+                "reglas", job, revision, lambda: discover(jobs, store, job, provider, prior, locale),
+            )
+        if job.operation == "edit_parameter":
+            from backend.app.workflows.edit_selection import edit
+
+            prior = await notes("cad", message)
+            return await finish_specialist(
+                "cad", job, revision, lambda: edit(jobs, store, job, provider, context=prior),
+            )
         artifact_id = job.payload.get("artifact_id")
         if artifact_id:
-            from backend.app.tools.sketch import analyze_photo
-
             artifact = jobs.artifact(job.session_id, artifact_id)
-            if artifact["kind"] in {"png", "jpeg", "webp"}:
-                return await analyze_photo(jobs, store, job, provider, artifact, context.get("locale"))
-            if artifact["kind"] == "step" and job.source_revision is None:
+            if job.operation == "build_original" or (artifact["kind"] == "step" and revision is None):
                 from backend.app.agents.cad.reconstruct import reconstruct
 
-                observations = await memory(job, "cad", job.payload["message"], context) if memory else []
-                return await reconstruct(
-                    jobs, store, job, artifact, provider,
-                    context=[f"{item.memory_id}: {item.summary}" for item in observations],
+                prior = await notes("cad", message)
+                return await finish_specialist(
+                    "cad", job, revision,
+                    lambda: reconstruct(jobs, store, job, artifact, provider, context=prior),
                 )
-        message = job.payload["message"]
-        memories = await memory(job, "director", message, context) if memory else []
-        if memories:
-            jobs.progress(job, {"type": "CUSTOM", "name": "memory.consulted", "value": {
-                "role": "director", "memory_ids": [item.memory_id for item in memories],
-            }})
+            if artifact["kind"] in {"png", "jpeg", "webp"}:
+                from backend.app.tools.sketch import analyze_photo
+
+                return await finish_specialist(
+                    "cad", job, revision, lambda: analyze_photo(jobs, store, job, provider, artifact, locale),
+                )
         answer = await reply(
-            provider, message, context.get("locale"),
-            context=[f"{item.memory_id}: {item.summary}" for item in memories],
+            provider, message, locale, context=await notes("director", message),
             audit=lambda event: jobs.progress(job, event),
         )
         return Publication(detail=answer.text, events=(

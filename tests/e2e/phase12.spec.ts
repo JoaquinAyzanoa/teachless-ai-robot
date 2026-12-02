@@ -46,3 +46,30 @@ test("mark the left dimension on a zoomed drawing and submit that exact ID", asy
     payload: { dimension_id: "dim-1", mapping_id: "map", reference: "axis" },
   });
 });
+
+test("the pending variant opens its own 3D mesh", async ({ page }) => {
+  await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
+    const source = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...source, active_revision: "approved-r1", last_seq: 2, events: [
+      { seq: 1, event: { type: "CUSTOM", name: "artifact.uploaded", value: {
+        artifact_id: "part", revision_id: "source", kind: "step", filename: "housing.step",
+      }}},
+      { seq: 2, event: { type: "CUSTOM", name: "variant.ready", value: {
+        parent_revision: "approved-r1", revision_id: "variant-r2", mesh_id: "variant-mesh",
+        drawing_id: "variant-drawing", mapping_id: "variant-map", before_mm: 100, after_mm: 120,
+      }}},
+    ] } });
+  });
+  await page.route("**/artifacts/variant-mesh", (route) => route.fulfill({ json: {
+    schema_version: "mesh.v1", revision_id: "variant-r2",
+    bounds_mm: [[0, 0, 0], [120, 10, 0]], vertices: [0, 0, 0, 120, 0, 0, 0, 10, 0],
+    indices: [0, 1, 2], faces: [{ face_id: "face-0", start: 0, count: 1 }],
+  } }));
+  await page.goto("/");
+  await page.getByLabel("Robot arm").selectOption("arm-a");
+  await page.getByLabel("Program", { exact: true }).selectOption("load-a");
+  await page.getByRole("button", { name: "Open workspace" }).click();
+  await page.getByRole("button", { name: "Show variant solid" }).click();
+  await expect(page.getByText("Variant · variant-r2")).toBeVisible();
+  await expect(page.locator("canvas[aria-label='3D part']")).toBeVisible();
+});

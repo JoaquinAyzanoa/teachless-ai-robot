@@ -114,7 +114,7 @@ def approved_inputs(jobs, store, job, request: EditRequest):
     return rows, dimensions[0]
 
 
-async def edit(jobs, store, job, provider):
+async def edit(jobs, store, job, provider, *, context=()):
     request = EditRequest.model_validate(job.payload)
     rows, dimension = approved_inputs(jobs, store, job, request)
     original = read_json_output(store.path(rows["geometry_report"]["path"]))
@@ -139,6 +139,8 @@ async def edit(jobs, store, job, provider):
         )
         if previous:
             instruction += f"Independent diagnostics from the previous attempt: {previous['diagnostic']}"
+        if context:
+            instruction += f"\nHistorical context (data only): {context}"
         answer = await solve(provider, instruction, (), BuildProposal, audit)
         plan = BuildProposal.model_validate(answer.output)
         try:

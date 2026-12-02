@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import type { BaseEvent } from "@ag-ui/core";
-import { command, request, type Attachment, type SessionEvent } from "../api/session";
+import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import type { Dimension, Drawing } from "../drawing/DrawingView";
 import type { EvidenceTarget } from "../evidence/PointGraph";
 import { CandidateView, PendingRules, type Candidate, type Pending } from "../rules/Candidate";
+import { ReleasePanel, type Release } from "../release/ReleasePanel";
 import { RuleReview, type RuleProposal } from "../rules/RuleReview";
 import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
@@ -23,9 +24,10 @@ function jobInfo(events: SessionEvent[]) {
   return jobs;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence }: {
+export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, selected, onEvidence, locale }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
   onSketchFocus: (field: string) => void;
+  locale: Locale;
   onEvidence: (target: EvidenceTarget) => void;
   selected: { dimension: Dimension; drawing: Drawing } | null;
 }) {
@@ -51,6 +53,10 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     custom(event, "candidate.ready")?.geometry_revision === revision
     || custom(event, "candidate.pending")?.revision_id === revision);
   const candidate = candidateEvent && custom(candidateEvent.event, "candidate.ready") as Candidate | undefined;
+  const release = [...events].reverse().map(({ event }) => custom(event, "release.ready"))
+    .find((value) => value?.candidate_revision && value.candidate_revision === candidate?.revision_id) as Release | undefined;
+  const releaseDecision = [...events].reverse().map(({ event }) => custom(event, "release.decided"))
+    .find((value) => value?.release_id && value.release_id === release?.review_id)?.decision;
   const pending = candidateEvent && custom(candidateEvent.event, "candidate.pending") as Pending | undefined;
   const ruleProposal = [...events].reverse().map(({ event }) => custom(event, "rules.proposed"))
     .find((value) => value?.variant_revision === revision) as RuleProposal | undefined;
@@ -111,19 +117,31 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       {events.map(({ seq, event }) => {
         const user = custom(event, "chat.message"), response = custom(event, "chat.reply");
         const tool = custom(event, "tool.status"), progress = custom(event, "job.progress");
+        const cadAttempt = custom(event, "cad.attempt");
         if (user || response) return <p className={`message ${user ? "user" : ""}`} key={seq}>{(user ?? response).text}</p>;
         const recalled = custom(event, "memory.consulted");
         if (recalled) return <div className="actions" key={seq}>
           {(recalled.memory_ids as string[]).map((id, i) => <button key={id}
             onClick={() => onEvidence({ kind: "memory", memory: id })}>{copy.openSource} {i + 1}</button>)}
         </div>;
+        const replay = custom(event, "release.replaying");
+        if (replay && replay.finished === 8) return <p className="progress" key={seq}>{copy.replaying} · 8/8</p>;
         if (custom(event, "rules.analyzing")) return <p className="progress" key={seq}>{copy.analyzeRules}</p>;
-        if (tool || progress) return <p className="progress" key={seq}>{tool ? `${copy.operation} · ${tool.name}` : progress.message}</p>;
+        if (tool || cadAttempt) return <details className="progress" key={seq}>
+          <summary>{tool ? `${copy.operation} · ${tool.name}` : `${copy.cadAttempt} ${cadAttempt.attempt}`}</summary>
+          <p>{tool
+            ? tool.status === "completed" ? copy.complete : copy.failure
+            : cadAttempt.status === "passed" ? copy.complete : copy.pending}</p>
+          {cadAttempt?.diagnostic && <pre>{JSON.stringify(cadAttempt.diagnostic, null, 2)}</pre>}
+        </details>;
+        if (progress) return <p className="progress" key={seq}>{progress.message}</p>;
         return null;
       })}
       {sketches.map((sketch) => <MissingMeasures key={sketch.review_id} sketch={sketch}
         copy={copy} session={session} revision={revision} answered={answered.has(sketch.review_id)}
         focus={onSketchFocus} />)}
+      {release && <ReleasePanel key={release.review_id} release={release} decision={releaseDecision}
+        copy={copy} locale={locale} session={session} />}
       {candidate && <CandidateView copy={copy} candidate={candidate}
         select={(point) => onEvidence({ kind: "point", candidate: candidate.revision_id, point: point.point_id })} />}
       {pending && <PendingRules key={pending.rule_set_id} copy={copy} session={session} value={pending} />}

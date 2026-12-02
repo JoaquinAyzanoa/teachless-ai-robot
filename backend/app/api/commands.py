@@ -9,9 +9,12 @@ from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import CorrectRule
 from backend.app.domain.rules import ReviewRules
 from backend.app.domain.sketch import SketchAnswers
+from backend.app.infra.settings import ServiceSettings
+from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.jobs import Conflict, encode
 from backend.app.workflows.edit_selection import EditRequest
 from backend.app.workflows.reference_playback import BindingChoice
+from backend.app.workflows.release import ReleaseDecision, decide as decide_release
 from backend.app.workflows.validate_batch import SimulationCorrection
 
 router = APIRouter(prefix="/api/v1/sessions")
@@ -19,7 +22,7 @@ router = APIRouter(prefix="/api/v1/sessions")
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "correct_simulation"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "answer_fields", "edit_parameter", "review_rules", "correct_rule", "simulate_reference", "correct_simulation", "release"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -82,6 +85,12 @@ def command(session_id: str, value: Command):
                 if chat.artifact_id:
                     jobs.artifact(session_id, chat.artifact_id)
                 payload = chat.model_dump()
+            case "release":
+                decision = ReleaseDecision.model_validate(value.payload)
+                if value.revision_id != decision.candidate_revision:
+                    raise ValueError("Decision does not match the program revision")
+                return {"release_id": decide_release(
+                    jobs, ArtifactStore(ServiceSettings().data_dir), session_id, decision)}
             case "correct_simulation":
                 correction = SimulationCorrection.model_validate(value.payload)
                 jobs.artifact(session_id, correction.artifact_id)

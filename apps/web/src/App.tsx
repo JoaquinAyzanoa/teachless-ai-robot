@@ -85,7 +85,7 @@ export function App() {
     </header>
     {error && <p className="error" role="alert">{copy.actionError}</p>}
     {session && context ? <main className="workbench">
-      <ChatPanel copy={copy} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus} onEvidence={setEvidence}
+      <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus} onEvidence={setEvidence}
         selected={dimension?.drawing.revision_id === revision ? dimension : null} />
       <Workspace copy={copy} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
         evidence={evidence} closeEvidence={() => setEvidence(null)}

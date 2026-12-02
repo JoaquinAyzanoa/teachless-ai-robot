@@ -35,6 +35,7 @@ label { display: grid; gap: 5px; }
 .message, .card, .progress { background: var(--ice-blue); border-radius: 14px; padding: 12px; margin: 0; }
 .message.user { background: var(--navy); color: var(--white); justify-self: end; }
 .progress, .job { color: var(--secondary); font-size: .9rem; }
+.progress pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .job, .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .compose { display: grid; gap: 8px; }
 .compose textarea { min-height: 74px; resize: vertical; }
@@ -88,3 +89,8 @@ button[aria-pressed=true] { border-color: var(--focus); background: #ddecff; }
 .scenario-icon.failed { color: #c62828; }
 .scenario-icon.inconclusive { color: #a16207; }
 @media (max-width: 1050px) { .scenario-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.release { display: grid; gap: 8px; }
+.release p { margin: 0; }
+.release pre { max-height: 220px; overflow: auto; font-size: .85rem; }
+.download { display: inline-block; border: 1px solid var(--line); padding: 10px 18px; border-radius: 999px; background: var(--white); color: var(--navy); text-decoration: none; }
+.download.primary { background: var(--navy); color: var(--white); }
