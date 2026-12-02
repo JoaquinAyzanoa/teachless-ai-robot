@@ -33,3 +33,6 @@ include = ["backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"backend.app.storage" = ["migrations/*.sql"]

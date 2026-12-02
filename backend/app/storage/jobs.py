@@ -1,0 +1,204 @@
+import hashlib
+import json
+from dataclasses import dataclass
+from uuid import uuid4
+
+from backend.app.storage.artifacts import Artifact
+from backend.app.storage.db import Database
+from backend.app.workflows.reviews import PendingReview, ReviewDecision, apply_human_decision
+
+
+class Conflict(ValueError):
+    pass
+
+
+def encode(value) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, allow_nan=False)
+
+
+@dataclass(frozen=True)
+class Job:
+    id: str
+    session_id: str
+    source_revision: str | None
+    attempt: int
+    operation: str
+    payload: dict
+
+
+class Jobs:
+    def __init__(self, db: Database):
+        self.db = db
+
+    @staticmethod
+    def event(conn, session_id, payload, job_id=None, attempt=None):
+        cursor = conn.execute(
+            "INSERT INTO events(session_id,job_id,attempt,payload_json) VALUES(?,?,?,?)",
+            (session_id, job_id, attempt, encode(payload)),
+        )
+        return cursor.lastrowid
+
+    def create_session(self, context=None, *, revision=None) -> str:
+        session_id = uuid4().hex
+        with self.db.transaction() as conn:
+            conn.execute("INSERT INTO sessions VALUES(?,?,?)",
+                         (session_id, revision, encode(context or {})))
+        return session_id
+
+    @staticmethod
+    def session_row(conn, session_id):
+        row = conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if row is None:
+            raise KeyError(session_id)
+        return row
+
+    def submit(self, session_id, command_id, operation, payload, revision) -> str:
+        request_hash = hashlib.sha256(encode([operation, payload, revision]).encode()).hexdigest()
+        with self.db.transaction() as conn:
+            session = self.session_row(conn, session_id)
+            prior = conn.execute(
+                "SELECT id,request_hash FROM jobs WHERE session_id=? AND command_id=?",
+                (session_id, command_id),
+            ).fetchone()
+            if prior:
+                if prior["request_hash"] != request_hash:
+                    raise Conflict("Command ID already exists with different input")
+                return prior["id"]
+            if session["active_revision"] != revision:
+                raise Conflict("Source revision is stale")
+            job_id = uuid4().hex
+            conn.execute(
+                """INSERT INTO jobs(id,session_id,command_id,request_hash,operation,payload_json,
+                                    source_revision) VALUES(?,?,?,?,?,?,?)""",
+                (job_id, session_id, command_id, request_hash, operation, encode(payload), revision),
+            )
+            self.event(conn, session_id, {"type": "CUSTOM", "name": "job.queued", "value": {}}, job_id)
+            return job_id
+
+    def claim(self) -> Job | None:
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            attempt = row["attempt"] + 1
+            conn.execute("UPDATE jobs SET state='running',attempt=? WHERE id=?", (attempt, row["id"]))
+            job = Job(row["id"], row["session_id"], row["source_revision"], attempt,
+                      row["operation"], json.loads(row["payload_json"]))
+            self.event(conn, job.session_id, {
+                "type": "RUN_STARTED", "threadId": job.session_id, "runId": self.run_id(job),
+            }, job.id, attempt)
+            return job
+
+    @staticmethod
+    def run_id(job: Job) -> str:
+        return f"{job.id}:{job.attempt}"
+
+    def progress(self, job: Job, payload: dict) -> None:
+        with self.db.transaction() as conn:
+            row = self.job_row(conn, job.session_id, job.id)
+            if (row["attempt"] == job.attempt and row["state"] == "running"
+                    and not row["cancel_requested"]):
+                self.event(conn, job.session_id, payload, job.id, job.attempt)
+
+    @staticmethod
+    def job_row(conn, session_id, job_id):
+        row = conn.execute("SELECT * FROM jobs WHERE session_id=? AND id=?",
+                           (session_id, job_id)).fetchone()
+        if row is None:
+            raise KeyError(job_id)
+        return row
+
+    def cancel(self, session_id: str, job_id: str) -> str:
+        with self.db.transaction() as conn:
+            row = self.job_row(conn, session_id, job_id)
+            state = row["state"]
+            if state == "queued":
+                state = "cancelled"
+            if state in ("running", "cancelled") and not row["cancel_requested"]:
+                conn.execute("UPDATE jobs SET state=?,cancel_requested=1 WHERE id=?", (state, job_id))
+                self.event(conn, session_id, {
+                    "type": "CUSTOM", "name": "job.cancel", "value": {"state": state},
+                }, job_id, row["attempt"])
+            return state
+
+    def cancelled(self, job: Job) -> bool:
+        with self.db.connect() as conn:
+            row = self.job_row(conn, job.session_id, job.id)
+            return bool(row["cancel_requested"] or row["attempt"] != job.attempt)
+
+    @staticmethod
+    def insert_artifact(conn, session_id, artifact: Artifact):
+        conn.execute(
+            "INSERT INTO artifacts VALUES(?,?,?,?,?,?)",
+            (artifact.id, session_id, artifact.revision, artifact.kind, artifact.digest, artifact.path),
+        )
+
+    def artifact(self, session_id, artifact_id):
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM artifacts WHERE session_id=? AND id=?",
+                               (session_id, artifact_id)).fetchone()
+            if row is None:
+                raise KeyError(artifact_id)
+            return row
+
+    def decide(self, session_id, review_id, revision, decision, comment) -> str | None:
+        with self.db.transaction() as conn:
+            active = self.session_row(conn, session_id)["active_revision"]
+            row = conn.execute("SELECT * FROM reviews WHERE session_id=? AND id=?",
+                               (session_id, review_id)).fetchone()
+            if row is None:
+                raise KeyError(review_id)
+            if row["revision"] != revision:
+                raise Conflict("Review revision is stale")
+            if row["decision"] == decision and row["comment"] == comment:
+                return active
+            if row["decision"] is not None or row["source_revision"] != active:
+                raise Conflict("Review is no longer pending for the active revision")
+            review = PendingReview(review_id, revision, tuple(json.loads(row["artifact_ids_json"])))
+            updated = apply_human_decision(review, ReviewDecision(review_id, revision, decision), active)
+            conn.execute("UPDATE reviews SET decision=?,comment=? WHERE id=?",
+                         (decision, comment, review_id))
+            conn.execute("UPDATE sessions SET active_revision=? WHERE id=?", (updated, session_id))
+            self.event(conn, session_id, {"type": "CUSTOM", "name": "review.decided", "value": {
+                "review_id": review_id, "revision_id": revision, "decision": decision,
+            }})
+            return updated
+
+    def events(self, session_id, after=0, limit=100):
+        with self.db.connect() as conn:
+            self.session_row(conn, session_id)
+            rows = conn.execute(
+                """SELECT seq,job_id,attempt,payload_json FROM events
+                   WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?""",
+                (session_id, after, limit),
+            )
+            return [
+                {"seq": r["seq"], "job_id": r["job_id"], "attempt": r["attempt"],
+                 "payload": json.loads(r["payload_json"])}
+                for r in rows
+            ]
+
+    def recover(self):
+        with self.db.transaction() as conn:
+            rows = conn.execute("SELECT * FROM jobs WHERE state='running'").fetchall()
+            for row in rows:
+                state = "cancelled" if row["cancel_requested"] else "failed"
+                conn.execute("UPDATE jobs SET state=?,detail='Worker stopped' WHERE id=?",
+                             (state, row["id"]))
+                self.event(conn, row["session_id"], {
+                    "type": "RUN_ERROR", "message": "Worker stopped", "code": state,
+                }, row["id"], row["attempt"])
+
+    def retry(self, session_id, job_id) -> str:
+        with self.db.transaction() as conn:
+            row = self.job_row(conn, session_id, job_id)
+            session = self.session_row(conn, session_id)
+            if row["state"] == "queued":
+                return "queued"
+            if row["state"] != "failed" or row["source_revision"] != session["active_revision"]:
+                raise Conflict("Only failed work on the active revision can be retried")
+            conn.execute("UPDATE jobs SET state='queued',cancel_requested=0,detail=NULL WHERE id=?",
+                         (job_id,))
+            return "queued"
