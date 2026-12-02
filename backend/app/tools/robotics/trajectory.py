@@ -17,6 +17,7 @@ class Trajectory:
     apertures_mm: dict[str, float] = field(default_factory=dict)
     grasp_transform: dict | None = None
     pad_gaps_mm: tuple[float, float] | None = None
+    centering: dict[str, float] | None = None
 
     def add(self, data, step, mode, time, piece_xyz, piece_rot, width):
         tcp = data.site("robot/gripper/pinch")

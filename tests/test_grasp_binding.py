@@ -41,7 +41,7 @@ def test_grasp_faces_are_exterior_opposite_and_depend_on_support():
     assert left.support_faces == ("face-2",)
     assert right.support_faces == ("face-3",)
     assert left.pairs[0].faces == right.pairs[0].faces == ("face-4", "face-5")
-    for scenario in scenarios():
+    for scenario in scenarios("cell-v2"):
         pairs = grasps_for_pose(proposals, scenario.pose.rotation)
         assert pairs[0].width_mm == (16 if scenario.orientation in {"left", "right"} else 40)
     assert grasps_for_pose(proposals, Rotation.from_euler("y", 90, degrees=True))[0].width_mm == 40
@@ -102,11 +102,12 @@ def test_original_upload_simulates_one_tilted_pose_with_bilateral_contact(tmp_pa
     row, = event["value"]["results"]
     artifact, = result.artifacts
     assert row["trajectory"] == artifact.id and row["scenario_id"] == "A-preview"
-    assert 6 <= abs(row["yaw_deg"]) <= 12
+    assert 4 <= abs(row["yaw_deg"]) <= 8
     scenario, yaw_deg = preview_scenario(source.id, (78, 40, 16))
     assert row["initial_pose"] == scenario.pose.model_dump(mode="json") and yaw_deg == row["yaw_deg"]
-    assert row["grasp"]["width_mm"] == 40 and row["grasp_transform"]
-    assert row["apertures_mm"]["close"] == pytest.approx(40, abs=.05)
+    assert row["status"] == "passed" and row["grasp_transform"]
+    assert row["centering"]["residual_angle_deg"] <= 1
+    assert row["apertures_mm"]["close"] == pytest.approx(40, abs=.3)
     assert all(-1 <= gap <= 0 for gap in row["pad_gaps_mm"])
     playback = json.loads(store.path(artifact.path).read_text())
     assert {"close", "lift"} <= {frame["step"] for frame in playback["frames"]}

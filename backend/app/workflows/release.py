@@ -12,7 +12,7 @@ from pydantic import Field
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
 from backend.app.storage.jobs import Conflict, encode
-from backend.app.tools.cell import CURRENT_CELL_VERSION, FIXTURE_DIR, cell_layout, profile, scenarios
+from backend.app.tools.cell import CURRENT_CELL_VERSION, FIXTURE_DIR, cell_layout, cell_scene_path, profile, scenario_path, scenarios
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario, trace_digest
 from backend.app.workflows.publish import Publication
@@ -36,10 +36,11 @@ def all_scenarios_passed(expected_ids, results):
 
 def cell_digest(cell_version=CURRENT_CELL_VERSION):
     digest = hashlib.sha256()
-    for name in ("scene.xml", "frames.json", "scenarios.json", "profile.json", "program.json", "robot-policy.json", "menagerie-revision"):
-        digest.update(name.encode())
-        folder = cell_layout(cell_version) if name in {"scene.xml", "frames.json"} else FIXTURE_DIR
-        digest.update((folder / name).read_bytes())
+    paths = (cell_scene_path(cell_version), cell_layout(cell_version) / "frames.json", scenario_path(cell_version),
+             *(FIXTURE_DIR / name for name in ("profile.json", "program.json", "robot-policy.json", "menagerie-revision")))
+    for path in paths:
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
     return digest.hexdigest()
 
 
@@ -64,7 +65,7 @@ def read_artifact(jobs, store, session, artifact_id, kind):
 
 def check_batch(conn, jobs, session_id, batch_id, report, program):
     session = jobs.session_row(conn, session_id)
-    expected_ids = [s.scenario_id for s in scenarios()]
+    expected_ids = [s.scenario_id for s in scenarios(program.cell_version)]
     if session["active_revision"] != program.geometry_revision:
         raise Conflict("Geometry revision is no longer active")
     if (
@@ -129,7 +130,7 @@ async def prepare_release(jobs, store, job):
     cancelled = Event()
     try:
         jobs.stage(job, "replay_export")
-        for index, scenario in enumerate(scenarios()):
+        for index, scenario in enumerate(scenarios(imported.cell_version)):
             trajectory, result = await asyncio.to_thread(
                 run_scenario, imported, model, scenario, abort=cancelled.is_set,
             )

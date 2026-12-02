@@ -10,6 +10,7 @@ from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import ProgramV1
 from backend.app.tools.cell import CURRENT_CELL_VERSION, scenarios
 from backend.app.tools.geometry import approved_variant_mesh
+from backend.app.tools.robotics.capability import capability_evidence
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario, trace_digest
 from backend.app.tools.robotics.trajectory import serialize_playback
@@ -42,10 +43,12 @@ async def validate_batch(jobs, store, job):
     cancelled = Event()
     model = model_for(program.part_size_mm, cell_version=program.cell_version)
     mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
+    cases = scenarios(program.cell_version)
+    scenario_ids = [case.scenario_id for case in cases]
     files, rows = [], []
     try:
         jobs.stage(job, "run_validation")
-        for index, scenario in enumerate(scenarios()):
+        for index, scenario in enumerate(cases):
             trajectory, row = await asyncio.to_thread(
                 run_scenario, program, model, scenario, abort=cancelled.is_set,
             )
@@ -59,6 +62,7 @@ async def validate_batch(jobs, store, job):
                          "cell_version": program.cell_version})
             jobs.progress(job, {"type": "CUSTOM", "name": "simulation.progress", "value": {
                 "batch_id": batch_id, "program_revision": program.revision,
+                "scenario_ids": scenario_ids,
                 "finished": index + 1, "passed": sum(r["status"] == "passed" for r in rows),
                 "scenario_id": scenario.scenario_id, "status": row["status"],
                 "reason": (row["diagnostic"] or {}).get("reason"),
@@ -80,7 +84,7 @@ async def validate_batch(jobs, store, job):
         "cell_version": program.cell_version, "cell_digest": cell_digest(program.cell_version),
         "transfer_height_mm": program.transfer_height_mm,
         "geometry_revision": program.geometry_revision,
-        "profile_id": program.profile_id, "scenario_ids": [s.scenario_id for s in scenarios()],
+        "profile_id": program.profile_id, "scenario_ids": scenario_ids,
         "results": rows, "proposal": correction,
     }
     path = directory / "simulation-batch.json"
@@ -130,27 +134,52 @@ def apply_correction(jobs, store, job):
         raise ValueError("Enter a correction comment")
     if action.decision in {"comment", "reject"}:
         return Publication(events=(decision,))
-    placement = {"cell_version": CURRENT_CELL_VERSION} if revalidate else {
+    placement = {
+        "cell_version": CURRENT_CELL_VERSION, "scenario_input": "fixed-pickup",
+        "gripper_control": "self-centering-contact",
+    } if revalidate else {
         "transfer_height_mm": proposal["transfer_height_mm"],
     }
     revised = program.model_copy(update={
         "revision": f"candidate-{uuid4().hex}", **placement,
     })
-    path = store.attempt_dir(job.id, job.attempt) / "corrected-program.json"
-    path.write_text(revised.model_dump_json())
-    file = store.seal(path, revised.revision, "program_candidate")
+    pending = []
+    checks = {}
+    if revalidate:
+        mesh = approved_variant_mesh(jobs, store, job.session_id, revised.geometry_revision)
+        if mesh is None:
+            raise ValueError("Approved CAD mesh is unavailable")
+        supports, checks, pending = capability_evidence(revised, mesh)
+        revised = revised.model_copy(update={"grasp_supports": supports})
+    file = None
+    if not pending:
+        path = store.attempt_dir(job.id, job.attempt) / "corrected-program.json"
+        path.write_text(revised.model_dump_json())
+        file = store.seal(path, revised.revision, "program_candidate")
     evidence = []
     for row in calculations:
         calculation = json.loads(row["payload_json"])
         calculation["candidate_revision"] = revised.revision
-        calculation["program_id"] = file.id
+        calculation["program_id"] = file.id if file else None
         point = calculation["point"]["point_id"]
-        if point in {"seat_approach", "seat", "safe"}:
+        if revalidate:
+            calculation["cell_version"] = revised.cell_version
+            calculation["capability_checks"] = checks.get(point, [])
+        if revalidate or point in {"seat_approach", "seat", "safe"}:
             calculation["correction"] = {
-                **decision["value"], **({"reason": "Validated with the receiving tray layout"} if revalidate else proposal),
+                **decision["value"], **({"reason": "Recheck the fixed pickup and contact centering"} if revalidate else proposal),
                 "artifact_id": artifact["id"],
             }
         evidence.append((f"calculation:{job.session_id}:{revised.revision}:{point}", calculation))
+    if file is None:
+        blocked = {item["point_id"] for item in pending}
+        return Publication(evidence=tuple(evidence), events=(
+            decision, {"type": "CUSTOM", "name": "candidate.pending", "value": {
+                "rule_set_id": revised.rule_set_id, "revision_id": revised.geometry_revision, "points": pending,
+                "evidence_revision_id": revised.revision,
+                "resolved_points": [p.model_dump(mode="json") for p in revised.points if p.point_id not in blocked],
+            }},
+        ))
     return Publication((file,), evidence=tuple(evidence), events=(
         decision, {"type": "CUSTOM", "name": "candidate.ready", "value": {
             "artifact_id": file.id, "revision_id": revised.revision,

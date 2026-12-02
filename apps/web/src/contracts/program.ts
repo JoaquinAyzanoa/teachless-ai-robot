@@ -35,7 +35,7 @@ export type Faces = [unknown, unknown];
 export type WidthMm = number;
 export type Pairs = GraspPair[];
 export type SupportFaces = string[];
-export type GripperControl = "bilateral-contact" | null;
+export type GripperControl = ("bilateral-contact" | "self-centering-contact") | null;
 export type Id3 = string;
 export type LengthUnit = "mm";
 /**
@@ -61,7 +61,7 @@ export type ProfileId = string;
 export type QuaternionOrder = "xyzw";
 export type Revision = string;
 export type RuleSetId = string;
-export type ScenarioInput = "part-pose-in-tray";
+export type ScenarioInput = "part-pose-in-tray" | "fixed-pickup";
 export type SchemaVersion = "program.v1";
 export type TransferHeightMm = number | null;
 export type TransformDirection = "child-to-parent";

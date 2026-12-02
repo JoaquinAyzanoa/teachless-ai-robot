@@ -1,6 +1,7 @@
 """Standalone evidence report for the approved release."""
 
 import html
+import re
 
 
 COPY = {
@@ -13,6 +14,7 @@ COPY = {
         "before": "Before", "after": "After", "conserved": "Original cell reference preserved",
         "exception": "Historical exception", "step": "Maximum sampled movement (mm)",
         "point": "Point", "frame": "Coordinate frame", "parameter": "Part measurement", "tray": "Tray",
+        "pickup": "Pickup position",
         "points_by_id": {"safe": "Safe position", "grasp": "Grasp point", "tray_approach": "Approach tray",
                          "seat_approach": "Approach fixture", "seat": "Placement point"},
         "frames": {"part": "Part", "tray": "Tray", "seat": "Fixture", "home": "Home reference", "cell": "Robot cell"},
@@ -28,6 +30,7 @@ COPY = {
         "before": "Vorher", "after": "Nachher", "conserved": "Ursprünglicher Zellenbezug beibehalten",
         "exception": "Historische Ausnahme", "step": "Maximale Bewegung je Stützstelle (mm)",
         "point": "Punkt", "frame": "Koordinatensystem", "parameter": "Bauteilmaß", "tray": "Ablage",
+        "pickup": "Greifposition",
         "points_by_id": {"safe": "Sichere Position", "grasp": "Greifpunkt", "tray_approach": "Ablage anfahren",
                          "seat_approach": "Vorrichtung anfahren", "seat": "Ablagepunkt"},
         "frames": {"part": "Bauteil", "tray": "Ablage", "seat": "Vorrichtung", "home": "Ausgangsbezug", "cell": "Roboterzelle"},
@@ -38,6 +41,10 @@ COPY = {
 
 
 def scenario_label(identifier, copy):
+    match = re.fullmatch(r"([AB])-base-([mp])(\d+)", identifier)
+    if match:
+        position, sign, angle = match.groups()
+        return f"{copy['pickup']} {position} · {'−' if sign == 'm' else '+'}{angle}°"
     tray, _, orientation = identifier.partition("-")
     if tray in {"A", "B"} and orientation in copy["orientations"]:
         return f"{copy['tray']} {tray} · {copy['orientations'][orientation]}"

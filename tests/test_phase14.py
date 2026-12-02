@@ -10,6 +10,7 @@ from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
 from backend.app.storage.jobs import Jobs
 from backend.app.storage.project_evidence import calculation
+from backend.app.tools.cell import scenarios
 from backend.app.tools.robotics.capability import assess_capability
 from backend.app.workflows.compile_candidate import candidate, compile_candidate, reach_diagnostics
 from backend.app.workflows.publish import publish
@@ -72,7 +73,8 @@ def test_reach_is_checked_for_all_eight_poses():
 @pytest.mark.parametrize(("dimensions", "blocked"), [
     ((150, 40, 16), set()),
     ((120, 115, 16), {"gripper_aperture"}),
-    ((275, 40, 16), {"pickup_footprint", "receiving_footprint"}),
+    ((78, 115, 16), {"gripper_aperture"}),
+    ((350, 40, 16), {"pickup_footprint", "receiving_footprint"}),
 ])
 def test_capability_uses_actual_grasp_axis_and_tray_bounds(dimensions, blocked):
     measured = dict(zip(("part.length", "part.width", "part.height"), dimensions, strict=True))
@@ -82,7 +84,7 @@ def test_capability_uses_actual_grasp_axis_and_tray_bounds(dimensions, blocked):
     failures = [check for check in checks if not check.passed]
     assert {check.constraint for check in failures} == blocked
     if blocked == {"gripper_aperture"}:
-        assert {check.scenario_id for check in failures} == {"A-base0", "A-base90", "B-base0", "B-base90"}
+        assert {check.scenario_id for check in failures} == {scenario.scenario_id for scenario in scenarios()}
         assert all((check.measured_mm, check.minimum_mm, check.maximum_mm) == (115, 4, 85) for check in failures)
 
 

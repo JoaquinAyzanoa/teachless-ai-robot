@@ -15,13 +15,16 @@ export type Result = {
   pad_gaps_mm?: [number, number];
   apertures_mm?: { close?: number };
   yaw_deg?: number;
+  centering?: { initial_angle_deg: number; residual_angle_deg: number; lateral_offset_mm: number };
 };
 
 export type Batch = {
   artifact_id: string; batch_id: string; program_revision: string; geometry_revision: string;
-  cell_version?: string; transfer_height_mm?: number | null; results: Result[];
+  cell_version?: string; transfer_height_mm?: number | null; results: Result[]; scenario_ids?: string[];
   proposal?: { transfer_height_mm: number; reason: string } | null;
 };
+
+export type SimulationProgress = { finished: number; passed: number; scenario_ids?: string[] };
 
 export type Correction = {
   batch_id: string; decision: "accept" | "reject" | "comment" | "revalidate";

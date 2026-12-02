@@ -5,13 +5,13 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from backend.app.domain.capability import CapabilityCheck
-from backend.app.tools.cell import cell_layout, frames, robot_policy, scenarios
+from backend.app.tools.cell import cell_scene_path, frames, robot_policy, scenarios
 from backend.app.tools.robotics.frames import fit_support, placement_pose, rotated_bounds
 from backend.app.tools.robotics.grasp_binding import geometric_grasps, grasps_for_pose
 
 
 def tray_bounds(cell_version):
-    world = ET.parse(cell_layout(cell_version) / "scene.xml").getroot().find("worldbody")
+    world = ET.parse(cell_scene_path(cell_version)).getroot().find("worldbody")
     bounds = {}
     for geom in world.findall("geom"):
         if geom.attrib["name"] in {"tray", "receiving_tray"}:
@@ -35,6 +35,11 @@ def assess_capability(program, mesh):
     """Return the allowed grasps and the evidence for every required pose."""
     grasp_x = next(point.xyz_mm[0] for point in program.points if point.point_id == "grasp")
     geometry = geometric_grasps(mesh, grasp_x_mm=grasp_x)
+    if program.scenario_input == "fixed-pickup":
+        geometry = tuple(support.model_copy(update={
+            "pairs": tuple(pair for pair in support.pairs
+                           if np.argmax(np.abs(np.subtract(*pair.contact_points_mm))) == 1),
+        }) for support in geometry)
     minimum, maximum = robot_policy().gripper_aperture_mm
     allowed = tuple(support.model_copy(update={
         "pairs": tuple(pair for pair in support.pairs if minimum <= pair.width_mm <= maximum),
@@ -43,7 +48,7 @@ def assess_capability(program, mesh):
     cell_frames = frames(program.cell_version)
     trays = tray_bounds(program.cell_version)
     size = program.part_size_mm
-    for scenario in scenarios():
+    for scenario in scenarios(program.cell_version):
         fitted = fit_support(scenario, size)
         pickup = cell_frames[fitted.pose.parent].compose(fitted.pose)
         pairs = grasps_for_pose(geometry, pickup.rotation)
@@ -65,3 +70,16 @@ def assess_capability(program, mesh):
             checks.append(footprint_check(scenario.scenario_id, "seat", "receiving_footprint",
                                          seat, size, trays["receiving_tray"]))
     return allowed, tuple(checks)
+
+
+def capability_evidence(program, mesh):
+    supports, assessment = assess_capability(program, mesh)
+    checks = {}
+    for check in assessment:
+        checks.setdefault(check.point_id, []).append(check.model_dump(mode="json", exclude_none=True))
+    pending = []
+    for point_id, results in checks.items():
+        failures = [check for check in results if not check["passed"]]
+        if failures:
+            pending.append({"point_id": point_id, "reason": "capability", "checks": failures})
+    return supports, checks, pending

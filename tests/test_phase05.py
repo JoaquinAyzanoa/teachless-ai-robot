@@ -10,6 +10,7 @@ from backend.app.api.main import app
 from backend.app.domain.geometry import Pose
 from backend.app.infra.settings import ROOT
 from backend.app.tools.cell import PartBinding, catalog, frames, load_scene, profile, scenarios
+from backend.app.tools.robotics.frames import fit_support, rotated_bounds
 
 
 def test_catalog_is_validated_and_resolves_one_executable_program(tmp_path, monkeypatch):
@@ -30,12 +31,12 @@ def test_catalog_is_validated_and_resolves_one_executable_program(tmp_path, monk
 
 
 def test_scenario_support_and_transform_for_both_trays():
-    locations = frames()
+    locations = frames("cell-v1")
     nominal = (50, 20, 8)
     edited = (60, 20, 8)
     assert profile().clearance_mm == 5
-    assert len(scenarios()) == 8
-    for scenario in scenarios():
+    assert len(scenarios("cell-v1")) == 8
+    for scenario in scenarios("cell-v1"):
         world = locations[scenario.pose.parent].compose(scenario.pose)
         corners = np.asarray([
             world.apply(p) for p in itertools.product((0, 100), (0, 40), (0, 16))
@@ -48,6 +49,21 @@ def test_scenario_support_and_transform_for_both_trays():
         shift = np.asarray(world.apply(edited)) - world.apply(nominal)
         expected = (0, 10, 0) if scenario.orientation == "base90" else (10, 0, 0)
         assert shift == pytest.approx(expected)
+
+
+def test_current_pickup_poses_share_a_tray_and_keep_the_requested_center():
+    locations = frames()
+    separation = np.subtract(locations["tray-A"].xyz_mm, locations["tray-B"].xyz_mm)
+    assert np.linalg.norm(separation) == 20
+    size = (120, 40, 16)
+    for position in ("A", "B"):
+        cases = [scenario for scenario in scenarios() if scenario.tray_position == position]
+        assert [scenario.yaw_deg for scenario in cases] == [-8, -4, 4, 8]
+        for scenario in cases:
+            fitted = fit_support(scenario, size)
+            low, high = rotated_bounds(fitted.pose.rotation, size)
+            assert (low + high)[:2] / 2 + fitted.pose.xyz_mm[:2] == pytest.approx([0, 0])
+            assert low[2] + fitted.pose.xyz_mm[2] == pytest.approx(0)
 
 
 def test_reference_mjcf_compiles():

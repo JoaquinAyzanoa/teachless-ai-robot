@@ -10,7 +10,7 @@ from backend.app.domain.program import CorrectRule, ProgramV1
 from backend.app.domain.rules import Rule
 from backend.app.tools.cell import catalog, load_scene, profile, reference_program, robot_policy, scenarios
 from backend.app.tools.geometry import approved_variant_mesh
-from backend.app.tools.robotics.capability import assess_capability
+from backend.app.tools.robotics.capability import capability_evidence
 from backend.app.tools.robotics.frames import fit_support, transform_points
 from backend.app.tools.robotics.reach import home_configuration, reachable_pose
 from backend.app.tools.rule_evaluator import evaluate, inputs_for
@@ -70,6 +70,7 @@ def candidate(rule_set_id, geometry_revision, rule_entries, measurements, before
         id=reference_program()["id"], revision=f"candidate-{uuid4().hex}",
         cell_version=catalog().cell_version, geometry_revision=geometry_revision,
         rule_set_id=rule_set_id, profile_id=profile().profile_id,
+        scenario_input="fixed-pickup", gripper_control="self-centering-contact",
         part_size_mm=(l, w, h), points=points, actions=reference_program()["actions"],
     )
     old = before or measurements
@@ -103,7 +104,7 @@ def reach_diagnostics(program):
     model = load_scene(cell_version=program.cell_version).compile()
     home = home_configuration(model)
     pending = {}
-    for scenario in scenarios():
+    for scenario in scenarios(program.cell_version):
         resolved = transform_points(program, fit_support(scenario, program.part_size_mm), model)
         for point_id, (position, orientation) in resolved.items():
             try:
@@ -198,14 +199,8 @@ async def compile_candidate(jobs, store, job):
         if mesh is None:
             raise ValueError("Approved CAD mesh is unavailable")
         jobs.stage(job, "check_capacity")
-        supports, assessment = await asyncio.to_thread(assess_capability, program, mesh)
-        program = program.model_copy(update={"grasp_supports": supports, "gripper_control": "bilateral-contact"})
-        for check in assessment:
-            checks.setdefault(check.point_id, []).append(check.model_dump(mode="json", exclude_none=True))
-        for point_id, results in checks.items():
-            failures = [check for check in results if not check["passed"]]
-            if failures:
-                pending.append({"point_id": point_id, "reason": "capability", "checks": failures})
+        supports, checks, pending = await asyncio.to_thread(capability_evidence, program, mesh)
+        program = program.model_copy(update={"grasp_supports": supports})
 
     def evidence_for(points, program_id=None):
         return tuple((f"calculation:{job.session_id}:{program.revision}:{p.point_id}", {

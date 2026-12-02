@@ -58,16 +58,18 @@ def contact_pair(first, second, step):
         ):
             return True
     if categories == {"part", "gripper"} and any("_pad" in n for n in names):
-        return step["mode"] == "attached" or step["step"] in ("lower", "release", "withdraw")
+        return step["mode"] == "attached" or step["step"] in ("lower", "close", "release", "withdraw")
     return False
 
 
 class Clearance:
-    def __init__(self, model, required_mm):
+    def __init__(self, model, required_mm, *, include_part=True):
         self.model = model
         self.policy = robot_policy()
         self.required_mm = required_mm
         self.pairs = collision_pairs(model)
+        if not include_part:
+            self.pairs = [(a, b) for a, b in self.pairs if "part" not in (a[-1], b[-1])]
         self.first = np.asarray([a[0] for a, _ in self.pairs], dtype=int)
         self.second = np.asarray([b[0] for _, b in self.pairs], dtype=int)
         self.radii = model.geom_rbound[self.first] + model.geom_rbound[self.second]

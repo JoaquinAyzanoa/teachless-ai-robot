@@ -18,14 +18,16 @@ from backend.app.workflows.reference_playback import reference_rules
 def prepared():
     if not (ROOT / "data/menagerie/revision").exists():
         pytest.skip("Run scripts/setup-models")
-    return candidate("ref", "r1", reference_rules(), {"part.length": 100, "part.width": 40,
-                                                     "part.height": 16})[0]
+    program, _, _ = candidate("ref", "r1", reference_rules(),
+                              {"part.length": 100, "part.width": 40, "part.height": 16})
+    return program.model_copy(update={"cell_version": "cell-v2", "scenario_input": "part-pose-in-tray",
+                                      "gripper_control": None})
 
 
 @pytest.mark.parametrize("scenario_id", ["A-base0", "B-left"])
 def test_reference_completes_grasp_place_and_return(prepared, scenario_id):
-    model = model_for(prepared.part_size_mm)
-    scenario = next(s for s in scenarios() if s.scenario_id == scenario_id)
+    model = model_for(prepared.part_size_mm, cell_version=prepared.cell_version)
+    scenario = next(s for s in scenarios(prepared.cell_version) if s.scenario_id == scenario_id)
     trajectory = interpret(prepared, model, scenario)
     assert trajectory.status == "passed", trajectory.diagnostic
     assert trajectory.apertures_mm["release"] == pytest.approx(85, abs=.01)
@@ -50,8 +52,8 @@ def test_reference_completes_grasp_place_and_return(prepared, scenario_id):
 
 def test_incompatible_aperture_prevents_lifting(prepared):
     program = prepared.model_copy(update={"part_size_mm": (100, 91, 16)})
-    model = model_for(program.part_size_mm)
-    trajectory = interpret(program, model, scenarios()[0])
+    model = model_for(program.part_size_mm, cell_version=program.cell_version)
+    trajectory = interpret(program, model, scenarios(prepared.cell_version)[0])
     assert trajectory.status == "failed"
     assert "aperture" in trajectory.diagnostic["reason"]
     assert not any(step["mode"] == "attached" for step in trajectory.steps)
@@ -59,10 +61,10 @@ def test_incompatible_aperture_prevents_lifting(prepared):
 
 def test_unilateral_contact_stops_closure_without_lifting(prepared):
     program = prepared.model_copy(update={"gripper_control": "bilateral-contact"})
-    model = model_for(program.part_size_mm)
+    model = model_for(program.part_size_mm, cell_version=program.cell_version)
     model.geom("piece_body").pos[1] += .003
     grasp = GraspPair(faces=("near", "far"), width_mm=40, contact_points_mm=((50, 0, 12), (50, 40, 12)))
-    trajectory = interpret(program, model, scenarios()[0], grasp=grasp)
+    trajectory = interpret(program, model, scenarios(prepared.cell_version)[0], grasp=grasp)
     assert trajectory.status == "failed"
     assert trajectory.diagnostic["step"] == "close"
     assert trajectory.diagnostic["reason"] == "grasp contact missing"
@@ -72,16 +74,16 @@ def test_unilateral_contact_stops_closure_without_lifting(prepared):
 
 def test_reference_sequence_and_signals_cannot_be_omitted(prepared):
     program = prepared.model_copy(update={"actions": prepared.actions[:-1]})
-    model = model_for(program.part_size_mm)
-    trajectory = interpret(program, model, scenarios()[0])
+    model = model_for(program.part_size_mm, cell_version=program.cell_version)
+    trajectory = interpret(program, model, scenarios(prepared.cell_version)[0])
     assert trajectory.status == "failed"
     assert "sequence" in trajectory.diagnostic["reason"]
     assert not trajectory.steps
 
 
 def test_playback_renders_the_approved_mesh_inside_the_collision_envelope(prepared):
-    model = model_for(prepared.part_size_mm)
-    trajectory = interpret(prepared, model, scenarios()[0])
+    model = model_for(prepared.part_size_mm, cell_version=prepared.cell_version)
+    trajectory = interpret(prepared, model, scenarios(prepared.cell_version)[0])
     mesh = {"bounds_mm": [[10, 20, 30], [110, 60, 46]],
             "vertices": [10, 20, 30, 110, 20, 30, 10, 60, 30], "indices": [0, 1, 2]}
     playback = serialize_playback(model, trajectory, mesh)
@@ -95,12 +97,12 @@ def test_confirmed_own_piece_stays_near_the_work_area_between_home_and_pick(prep
     from backend.app.tools.robotics.grasp_binding import GraspPair
 
     program = prepared.model_copy(update={"part_size_mm": (78, 40, 16)})
-    scenario = fit_support(scenarios()[0], program.part_size_mm)
+    scenario = fit_support(scenarios(prepared.cell_version)[0], program.part_size_mm)
     selection = GraspPair(
         faces=("face-1", "face-3"), width_mm=40,
         contact_points_mm=((39, 0, 12), (39, 40, 12)),
     )
-    model = model_for(program.part_size_mm)
+    model = model_for(program.part_size_mm, cell_version=program.cell_version)
     trajectory = interpret(program, model, scenario, grasp=selection)
     assert trajectory.status == "passed", trajectory.diagnostic
     for phase in ("approach", "return"):
@@ -114,7 +116,7 @@ def test_confirmed_own_piece_stays_near_the_work_area_between_home_and_pick(prep
 
 def test_legacy_right_side_grasp_reports_post_interference_before_release(prepared):
     program = prepared.model_copy(update={"part_size_mm": (78, 40, 16), "cell_version": "cell-v1"})
-    scenario = fit_support(next(s for s in scenarios() if s.scenario_id == "A-right"), program.part_size_mm)
+    scenario = fit_support(next(s for s in scenarios(program.cell_version) if s.scenario_id == "A-right"), program.part_size_mm)
     selection = GraspPair(
         faces=("face-4", "face-2"), width_mm=16,
         contact_points_mm=((39, 10, 0), (39, 10, 16)),

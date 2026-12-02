@@ -1,5 +1,5 @@
 {
-  "cell_version":"cell-v2",
+  "cell_version":"cell-v3",
   "program_id":"reference-pick-place",
   "robots":[
     {"id":"arm-a","label":"UR5e · Assembly Cell 01","programs":[{"id":"load-a","label":"Load fixture"},{"id":"transfer-a","label":"Part transfer"}]},

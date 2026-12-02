@@ -363,7 +363,10 @@
     "gripper_control": {
       "anyOf": [
         {
-          "const": "bilateral-contact",
+          "enum": [
+            "bilateral-contact",
+            "self-centering-contact"
+          ],
           "type": "string"
         },
         {
@@ -434,8 +437,11 @@
       "type": "string"
     },
     "scenario_input": {
-      "const": "part-pose-in-tray",
       "default": "part-pose-in-tray",
+      "enum": [
+        "part-pose-in-tray",
+        "fixed-pickup"
+      ],
       "title": "Scenario Input",
       "type": "string"
     },

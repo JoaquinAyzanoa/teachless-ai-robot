@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("failures show an X and the correction targets the current batch", async ({ page }) => {
+  const cases = ["A", "B"].flatMap((side) => ["m8", "m4", "p4", "p8"].map((angle) => `${side}-base-${angle}`));
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const snapshot = await (await route.fetch()).json();
     await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: 2, events: [
@@ -9,10 +10,12 @@ test("failures show an X and the correction targets the current batch", async ({
       }}},
       { seq: 2, event: { type: "CUSTOM", name: "simulation.completed", value: {
         batch_id: "batch-first", artifact_id: "batch-json", program_revision: "c1", geometry_revision: "v1",
+        scenario_ids: cases,
         proposal: { transfer_height_mm: 250, reason: "Raise before turning" },
         results: [
-          { scenario_id: "A-base0", status: "passed", trajectory: "a" },
-          { scenario_id: "A-left", status: "failed", trajectory: "b",
+          { scenario_id: "A-base-m8", status: "passed", trajectory: "a",
+            centering: { initial_angle_deg: 8, residual_angle_deg: 0.02, lateral_offset_mm: 0.01 } },
+          { scenario_id: "A-base-p8", status: "failed", trajectory: "b",
             diagnostic: { reason: "collision", step: "transfer", time: 3.5, geometries: ["part", "tray"] } },
         ],
       }}},
@@ -23,12 +26,18 @@ test("failures show an X and the correction targets the current batch", async ({
     action = route.request().postDataJSON();
     return route.fulfill({ status: 202, json: { job_id: "rerun" } });
   });
+  await page.route("**/artifacts/a", (route) => route.fulfill({ json: {
+    geometry: [], frames: [], status: "passed",
+  } }));
   await page.goto("/");
   await page.getByRole("button", { name: "Scenario validation", exact: true }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Scenario validation · 1/8")).toBeVisible();
-  await expect(grid.getByRole("button", { name: /Tray A · Left side/ })).toContainText("×");
+  await expect(grid.getByRole("button", { name: /Pickup position/ })).toHaveCount(8);
+  await expect(grid.getByRole("button", { name: /Pickup position A · \+8°/ })).toContainText("×");
   await expect(grid.getByText(/Transfer part · Collision · Part \/ Pickup tray/)).toBeVisible();
+  await grid.getByRole("button", { name: /Pickup position A · −8°/ }).click();
+  await expect(grid.getByText("Rotation after closing · 0.02°")).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({
     kind: "correct_simulation", revision_id: "v1", payload: { artifact_id: "batch-json", decision: "accept" },

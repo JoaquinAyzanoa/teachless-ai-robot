@@ -42,8 +42,7 @@ def test_release_replays_all_scenarios_and_preserves_exact_bytes(tmp_path, monke
     size = {**original_size, "part.length": 120}
     proposal, _, formulas = candidate("set-id", "v2", reference_rules(), size, original_size)
     supports = propose_grasps(box_mesh(proposal.part_size_mm), grasp_x_mm=60)
-    program = proposal.model_copy(update={"transfer_height_mm": 250, "grasp_supports": supports,
-                                          "gripper_control": "bilateral-contact"})
+    program = proposal.model_copy(update={"grasp_supports": supports})
     program_path = tmp_path / "candidate.json"
     program_path.write_text(program.model_dump_json())
     program_file = store.seal(program_path, program.revision, "program_candidate")
@@ -88,7 +87,9 @@ def test_release_replays_all_scenarios_and_preserves_exact_bytes(tmp_path, monke
     batch = asyncio.run(validate_batch(jobs, store, simulation))
     rows = batch.events[0]["value"]["results"]
     assert all_scenarios_passed([s.scenario_id for s in scenarios()], rows)
-    assert all(row["grasp"] and all(-1 <= gap <= 0 for gap in row["pad_gaps_mm"]) for row in rows)
+    assert all(row["centering"]["residual_angle_deg"] <= 1 and
+               abs(row["centering"]["lateral_offset_mm"]) <= 1 for row in rows)
+    assert all(all(-1 <= gap <= 0 for gap in row["pad_gaps_mm"]) for row in rows)
     publish(jobs, simulation, batch)
     replay = jobs.claim()
     release = asyncio.run(prepare_release(jobs, store, replay))
@@ -121,7 +122,7 @@ def test_release_replays_all_scenarios_and_preserves_exact_bytes(tmp_path, monke
     assert "Robot variant release" in client.get(f"{url}/report").text
     report = client.get(f"{url}/report?locale=de").text
     assert "Freigabe der Robotervariante" in report and "&lt;script&gt;" in report
-    assert "Ablage A · Linke Seite" in report
+    assert "Greifposition A · +8°" in report
     assert f'content="{program.revision}"' in report
     assert program.revision not in report.split("<h1>", 1)[1]
     assert client.get(f"{url}/program").content == response.content

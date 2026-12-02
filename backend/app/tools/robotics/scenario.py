@@ -47,7 +47,7 @@ class IntervalClearance:
         self.last = deepcopy(step)
         self.last_check = endpoint
         mujoco.mj_copyData(self.previous, self.model, data)
-        if step["step"] == "close":
+        if step["step"] == "close" and step["mode"] == "attached":
             return self.clearance.grasp_contact(data, step)
         if step["step"] in {"start", "release"}:
             supports = ("tray",) if step["step"] == "start" else self.destination_supports
@@ -124,7 +124,7 @@ class IntervalClearance:
 
 def run_scenario(program, model, scenario, *, abort=None):
     fitted = fit_support(scenario, program.part_size_mm)
-    automatic = program.grasp_supports is not None
+    automatic = program.grasp_supports is not None and program.scenario_input != "fixed-pickup"
     pairs = grasps_for_pose(program.grasp_supports, fitted.pose.rotation) if automatic else ()
     best = None
     best_rank = None
@@ -152,6 +152,7 @@ def run_scenario(program, model, scenario, *, abort=None):
         "closest_geometries": check.clearance.closest, "closest_time": check.clearance.closest_time,
         "pose_errors": result.pose_errors, "apertures_mm": result.apertures_mm,
         "grasp_transform": result.grasp_transform,
+        **({"centering": result.centering} if result.centering is not None else {}),
         **({"pad_gaps_mm": result.pad_gaps_mm} if result.pad_gaps_mm is not None else {}),
         **({"grasp": pair.model_dump(mode="json") if pair else None} if automatic else {}),
     }

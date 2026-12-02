@@ -38,6 +38,8 @@ export function movementLabel(id: string, copy: Copy) {
 }
 
 export function scenarioLabel(id: string, copy: Copy) {
+  const pickup = /^([AB])-base-([mp])(\d+)$/.exec(id);
+  if (pickup) return `${copy.pickupPosition} ${pickup[1]} · ${pickup[2] === "m" ? "−" : "+"}${pickup[3]}°`;
   const match = /^([AB])-(base0|base90|left|right)$/.exec(id);
   return match ? `${copy.tray} ${match[1]} · ${copy[orientations[match[2]]]}` : copy.scenarios;
 }
@@ -47,6 +49,8 @@ const simulationReasons: Record<string, keyof Copy> = {
   collision: "collision", "insufficient clearance": "clearance",
   "sampling budget exhausted": "samplingLimit", "support contact missing": "supportMissing",
   "grasp contact missing": "graspMissing",
+  "part did not center": "partNotCentered",
+  "part overhangs receiving tray": "receivingOverhang",
   "point outside cell workspace": "workspaceLimit", "joint limit exceeded": "jointLimit",
 };
 

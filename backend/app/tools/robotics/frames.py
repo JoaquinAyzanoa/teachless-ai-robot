@@ -11,6 +11,8 @@ from backend.app.tools.robotics.reach import home_configuration, tcp_pose
 def transform_points(program, scenario, model, *, cell_frames=None, grasp=None):
     policy = robot_policy()
     cell_frames = cell_frames or frames(program.cell_version)
+    if program.scenario_input == "fixed-pickup":
+        return fixed_pickup_targets(program, model, cell_frames, policy)
     tray = cell_frames[scenario.pose.parent]
     part = tray.compose(scenario.pose)
     seat = placement_pose(program, part, cell_frames)
@@ -60,6 +62,27 @@ def transform_points(program, scenario, model, *, cell_frames=None, grasp=None):
     return targets
 
 
+def fixed_pickup_targets(program, model, cell_frames, policy):
+    a, b = (np.asarray(cell_frames[f"tray-{position}"].xyz_mm) for position in ("A", "B"))
+    pickup = (a + b) / 2
+    length, width, height = program.part_size_mm
+    points = {point.point_id: point.xyz_mm for point in program.points}
+    pickup[0] += points["grasp"][0] - length / 2
+    pickup[2] += height + pad_contact_height(model, width) - 2
+    headroom = max(points["tray_approach"][2], pickup[2] - a[2] + policy.transfer_overhead_mm)
+    approach = np.array([*pickup[:2], a[2] + headroom])
+    seat = np.asarray(cell_frames["seat"].xyz_mm).copy()
+    seat[2] += pickup[2] - a[2]
+    rotation = Rotation.from_euler("x", 180, degrees=True)
+    return {
+        "safe": tcp_pose(model, home_configuration(model)),
+        "grasp": (pickup, rotation),
+        "tray_approach": (approach, rotation),
+        "seat": (seat, rotation),
+        "seat_approach": (seat + [0, 0, policy.fixture_retreat_mm], rotation),
+    }
+
+
 def seat_targets(seat, tcp_to_part_offset, tcp_to_part_rotation, along_tool_axis, policy):
     rotation = seat.rotation * tcp_to_part_rotation.inv()
     position = np.asarray(seat.xyz_mm) - rotation.apply(tcp_to_part_offset)
@@ -86,7 +109,11 @@ def placement_pose(program, part, cell_frames):
 
 def fit_support(scenario, dimensions):
     pose = scenario.pose
-    low, _ = rotated_bounds(pose.rotation, dimensions)
+    low, high = rotated_bounds(pose.rotation, dimensions)
+    xy = pose.xyz_mm[:2]
+    if scenario.yaw_deg is not None:
+        # Current scenarios specify the center of the footprint on the tray.
+        xy = np.asarray(xy) - ((low + high) / 2)[:2]
     z = -float(low[2])
-    updated = pose.model_copy(update={"xyz_mm": (*pose.xyz_mm[:2], z)})
+    updated = pose.model_copy(update={"xyz_mm": (*xy, z)})
     return scenario.model_copy(update={"pose": updated})

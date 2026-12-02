@@ -10,8 +10,10 @@ from scipy.spatial.transform import Rotation, Slerp
 
 from backend.app.domain.program import Action
 from backend.app.tools.cell import frames, profile, reference_program, robot_policy
+from backend.app.tools.robotics.capability import footprint_check, tray_bounds
+from backend.app.tools.robotics.centering import center_until_contact
 from backend.app.tools.robotics.clearance import Clearance
-from backend.app.tools.robotics.frames import placement_pose, seat_targets, transform_points
+from backend.app.tools.robotics.frames import placement_pose, rotated_bounds, seat_targets, transform_points
 from backend.app.tools.robotics.gripper import close_until_contact, contacts_reached, joint_indices, set_aperture
 from backend.app.tools.robotics.joint_path import interpolate, path_between
 from backend.app.tools.robotics.motion_checks import MotionChecks
@@ -28,7 +30,8 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
     arm = arm_indices(model)
     resolution = profile()
     policy = robot_policy()
-    contact_sensor = Clearance(model, resolution.clearance_mm) if program.gripper_control == "bilateral-contact" else None
+    fixed_pickup = program.scenario_input == "fixed-pickup"
+    contact_sensor = Clearance(model, resolution.clearance_mm) if program.gripper_control else None
     reference = check is None
     along_tool_axis = bool(program.transfer_height_mm or (
         reference and scenario.orientation in {"left", "right"}
@@ -89,9 +92,14 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
             qpos[arm] = solved[arm]
             record(step, max(.02, distance / speed / count))
 
+    def record_closing(xyz, rotation, width, dt):
+        nonlocal piece_xyz, piece_rot, aperture
+        piece_xyz, piece_rot, aperture = xyz, rotation, width
+        record("close", dt)
+
     def planned_joint(motion, position, orientation):
         plan_data = mujoco.MjData(model)
-        scan = Clearance(model, resolution.clearance_mm + .25)
+        scan = Clearance(model, resolution.clearance_mm + .25, include_part=not fixed_pickup)
         checks = MotionChecks(model, policy)
         ceiling = (
             max(tcp()[0][2], position[2]) + policy.empty_travel_headroom_mm
@@ -142,7 +150,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
         planned_release_failure = None
         release_reachable = False
         for goal in goals:
-            if motion.id == "transfer" and scenario.orientation == "right":
+            if not fixed_pickup and motion.id == "transfer" and scenario.orientation == "right":
                 seat_seed = qpos.copy()
                 seat_seed[arm] = goal
                 try:
@@ -195,7 +203,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                     width = grasp.width_mm if grasp is not None else program.part_size_mm[
                         2 if scenario.orientation in ("left", "right") else 1
                     ]
-                    if not policy.gripper_aperture_mm[0] <= width <= policy.gripper_aperture_mm[1]:
+                    if not fixed_pickup and not policy.gripper_aperture_mm[0] <= width <= policy.gripper_aperture_mm[1]:
                         raise ValueError(f"Grasp width {width:.2f} mm outside gripper aperture")
                     position, rotation = tcp()
                     goal, target_rotation = targets["grasp"]
@@ -206,8 +214,23 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                         raise ValueError("Tool did not reach the grasp site")
                     aperture = width
                 elif attach_offset is not None:
-                    error_mm = float(np.linalg.norm(piece_xyz - seat.xyz_mm))
-                    error_rad = (seat.rotation.inv() * piece_rot).magnitude()
+                    if fixed_pickup:
+                        position, rotation = tcp()
+                        goal, target_rotation = targets["seat"]
+                        error_mm = float(np.linalg.norm(position - goal))
+                        error_rad = (target_rotation.inv() * rotation).magnitude()
+                        placed = seat.model_copy(update={
+                            "xyz_mm": tuple(piece_xyz), "xyzw": tuple(piece_rot.as_quat()),
+                        })
+                        footprint = footprint_check(
+                            scenario.scenario_id, "seat", "receiving_footprint", placed,
+                            program.part_size_mm, tray_bounds(program.cell_version)["receiving_tray"],
+                        )
+                        if not footprint.passed:
+                            raise ValueError("part overhangs receiving tray")
+                    else:
+                        error_mm = float(np.linalg.norm(piece_xyz - seat.xyz_mm))
+                        error_rad = (seat.rotation.inv() * piece_rot).magnitude()
                     result.pose_errors["seat"] = {"position_mm": error_mm, "angle_deg": degrees(error_rad)}
                     if error_mm > resolution.position_mm or error_rad > radians(resolution.angle_deg):
                         raise ValueError("Part did not reach the fixture seat")
@@ -216,7 +239,24 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                     aperture = policy.gripper_aperture_mm[1]
                 else:
                     aperture = policy.gripper_aperture_mm[1]
-                if move.kind == "close_gripper" and contact_sensor is not None:
+                if move.kind == "close_gripper" and fixed_pickup:
+                    initial_tilt = degrees(piece_rot.magnitude())
+                    center_until_contact(model, data, qpos, finger_joints, piece_xyz, piece_rot,
+                                         policy, update, record_closing, abort)
+                    result.pad_gaps_mm = contact_sensor.grasp_gaps_mm(data)
+                    if max(result.pad_gaps_mm) > policy.max_support_gap_mm:
+                        raise ValueError("grasp contact missing")
+                    low, high = rotated_bounds(piece_rot, program.part_size_mm)
+                    offset = float(piece_xyz[1] + (low[1] + high[1]) / 2 - position[1])
+                    residual = degrees(piece_rot.magnitude())
+                    result.centering = {
+                        "initial_angle_deg": initial_tilt, "residual_angle_deg": residual,
+                        "lateral_offset_mm": offset,
+                    }
+                    if check and (residual > resolution.angle_deg or abs(offset) > resolution.position_mm):
+                        raise ValueError("part did not center")
+                    actual_aperture = aperture
+                elif move.kind == "close_gripper" and contact_sensor is not None:
                     aperture, result.pad_gaps_mm = close_until_contact(
                         data, qpos, finger_joints, policy, update, contact_sensor.grasp_gaps_mm, abort,
                     )
@@ -237,9 +277,10 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                         "parent": "tcp", "child": "part", "xyz_mm": attach_offset.tolist(),
                         "xyzw": attach_rotation.as_quat().tolist(),
                     }
-                    targets.update(seat_targets(
-                        seat, attach_offset, attach_rotation, along_tool_axis, policy,
-                    ))
+                    if not fixed_pickup:
+                        targets.update(seat_targets(
+                            seat, attach_offset, attach_rotation, along_tool_axis, policy,
+                        ))
                     outcome = "attached"
                 record(move.id, .2)
                 continue
@@ -250,7 +291,7 @@ def interpret(program, model, scenario, *, check=None, abort=None, grasp=None, r
                 raised = np.array([start[0], start[1], level])
                 linear_to(raised, source_rotation, move.id)
             if move.kind == "move_joint" and (move.id in {"approach", "return"}
-                    or ((reference or program.transfer_height_mm) and move.id == "transfer")):
+                    or ((fixed_pickup or reference or program.transfer_height_mm) and move.id == "transfer")):
                 planned_joint(move, position, orientation)
             elif move.kind == "move_joint":
                 start = qpos.copy()

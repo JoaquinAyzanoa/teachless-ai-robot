@@ -1,0 +1,178 @@
+[
+  {
+    "scenario_id": "A-base-m8",
+    "tray_position": "A",
+    "orientation": "base",
+    "yaw_deg": -8,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-A",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        -0.0697564737441253,
+        0.9975640502598242
+      ]
+    }
+  },
+  {
+    "scenario_id": "A-base-m4",
+    "tray_position": "A",
+    "orientation": "base",
+    "yaw_deg": -4,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-A",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        -0.03489949670250097,
+        0.9993908270190958
+      ]
+    }
+  },
+  {
+    "scenario_id": "A-base-p4",
+    "tray_position": "A",
+    "orientation": "base",
+    "yaw_deg": 4,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-A",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        0.03489949670250097,
+        0.9993908270190958
+      ]
+    }
+  },
+  {
+    "scenario_id": "A-base-p8",
+    "tray_position": "A",
+    "orientation": "base",
+    "yaw_deg": 8,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-A",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        0.0697564737441253,
+        0.9975640502598242
+      ]
+    }
+  },
+  {
+    "scenario_id": "B-base-m8",
+    "tray_position": "B",
+    "orientation": "base",
+    "yaw_deg": -8,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-B",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        -0.0697564737441253,
+        0.9975640502598242
+      ]
+    }
+  },
+  {
+    "scenario_id": "B-base-m4",
+    "tray_position": "B",
+    "orientation": "base",
+    "yaw_deg": -4,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-B",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        -0.03489949670250097,
+        0.9993908270190958
+      ]
+    }
+  },
+  {
+    "scenario_id": "B-base-p4",
+    "tray_position": "B",
+    "orientation": "base",
+    "yaw_deg": 4,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-B",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        0.03489949670250097,
+        0.9993908270190958
+      ]
+    }
+  },
+  {
+    "scenario_id": "B-base-p8",
+    "tray_position": "B",
+    "orientation": "base",
+    "yaw_deg": 8,
+    "support_face": "z-min",
+    "pose": {
+      "parent": "tray-B",
+      "child": "part",
+      "xyz_mm": [
+        0,
+        0,
+        0
+      ],
+      "xyzw": [
+        0.0,
+        0.0,
+        0.0697564737441253,
+        0.9975640502598242
+      ]
+    }
+  }
+]

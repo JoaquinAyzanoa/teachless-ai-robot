@@ -49,11 +49,11 @@ class ProgramV1(Contract):
     angular_unit: Literal["rad"] = "rad"
     quaternion_order: Literal["xyzw"] = "xyzw"
     transform_direction: Literal["child-to-parent"] = "child-to-parent"
-    scenario_input: Literal["part-pose-in-tray"] = "part-pose-in-tray"
+    scenario_input: Literal["part-pose-in-tray", "fixed-pickup"] = "part-pose-in-tray"
     part_size_mm: Vector
     transfer_height_mm: PositiveFloat | None = None
     grasp_supports: tuple[SupportProposal, ...] | None = None
-    gripper_control: Literal["bilateral-contact"] | None = None
+    gripper_control: Literal["bilateral-contact", "self-centering-contact"] | None = None
     points: tuple[ProgramPoint, ...]
     actions: tuple[Action, ...]
 
@@ -67,6 +67,8 @@ class ProgramV1(Contract):
         for action in self.actions:
             if isinstance(action, (JointMove, LinearMove)) and action.target not in points:
                 raise ValueError("Move target is absent from the program")
+        if (self.scenario_input == "fixed-pickup") != (self.gripper_control == "self-centering-contact"):
+            raise ValueError("Fixed pickup requires the self-centering contact controller")
         return self
 
 

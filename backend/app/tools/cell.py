@@ -10,15 +10,26 @@ from backend.app.domain.geometry import Contract, Identifier, Pose
 from backend.app.infra.settings import ROOT
 
 FIXTURE_DIR = ROOT / "fixtures/cell/v1"
-CURRENT_CELL_VERSION = "cell-v2"
+CURRENT_CELL_VERSION = "cell-v3"
 
 
 def cell_layout(cell_version: str) -> Path:
     if cell_version == "cell-v1":
         return FIXTURE_DIR
-    if cell_version == CURRENT_CELL_VERSION:
+    if cell_version == "cell-v2":
         return FIXTURE_DIR.with_name("v2")
+    if cell_version == "cell-v3":
+        return FIXTURE_DIR.with_name("v3")
     raise ValueError(f"Unsupported cell version {cell_version}")
+
+
+def cell_scene_path(cell_version: str) -> Path:
+    return cell_layout("cell-v2" if cell_version == "cell-v3" else cell_version) / "scene.xml"
+
+
+def scenario_path(cell_version: str) -> Path:
+    layout = cell_layout(cell_version)
+    return (layout if cell_version == "cell-v3" else FIXTURE_DIR) / "scenarios.json"
 
 
 class ProgramChoice(Contract):
@@ -52,13 +63,15 @@ class Catalog(Contract):
 class Scenario(Contract):
     scenario_id: Identifier
     tray_position: Literal["A", "B"]
-    orientation: Literal["base0", "base90", "left", "right", "preview"]
+    orientation: Literal["base", "base0", "base90", "left", "right", "preview"]
+    yaw_deg: int | None = None
     support_face: Identifier
     pose: Pose
 
     @model_validator(mode="after")
     def check_labels(self):
-        if self.scenario_id != f"{self.tray_position}-{self.orientation}":
+        suffix = "" if self.yaw_deg is None else f"-{'m' if self.yaw_deg < 0 else 'p'}{abs(self.yaw_deg)}"
+        if self.scenario_id != f"{self.tray_position}-{self.orientation}{suffix}":
             raise ValueError("Scenario ID does not match the tray and orientation")
         if (self.pose.parent, self.pose.child) != (f"tray-{self.tray_position}", "part"):
             raise ValueError("Pose must map part to its tray position")
@@ -115,13 +128,16 @@ def catalog() -> Catalog:
     return Catalog.model_validate_json((FIXTURE_DIR / "catalog.json").read_bytes())
 
 
-def scenarios() -> tuple[Scenario, ...]:
+def scenarios(cell_version=CURRENT_CELL_VERSION) -> tuple[Scenario, ...]:
     values = TypeAdapter(tuple[Scenario, ...]).validate_json(
-        (FIXTURE_DIR / "scenarios.json").read_bytes()
+        scenario_path(cell_version).read_bytes()
     )
-    if len({(value.tray_position, value.orientation) for value in values}) != 8 or len(values) != 8 or any(
-        value.orientation == "preview" for value in values
-    ):
+    poses = (
+        {"base-m8", "base-m4", "base-p4", "base-p8"} if cell_version == "cell-v3"
+        else {"base0", "base90", "left", "right"}
+    )
+    expected = {f"{position}-{pose}" for position in ("A", "B") for pose in poses}
+    if len(values) != len(expected) or {value.scenario_id for value in values} != expected:
         raise ValueError("The reference cell requires exactly eight distinct scenarios")
     return values
 
@@ -151,7 +167,7 @@ def reference_program():
 def load_scene(vendor: Path = ROOT / "data/menagerie", *, cell_version=CURRENT_CELL_VERSION):
     import mujoco
 
-    cell = mujoco.MjSpec.from_file(str(cell_layout(cell_version) / "scene.xml"))
+    cell = mujoco.MjSpec.from_file(str(cell_scene_path(cell_version)))
     arm = mujoco.MjSpec.from_file(str(vendor / "universal_robots_ur5e/ur5e.xml"))
     tool = mujoco.MjSpec.from_file(str(vendor / "robotiq_2f85/2f85.xml"))
     arm.option.cone = cell.option.cone

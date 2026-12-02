@@ -12,7 +12,6 @@ from scipy.spatial.transform import Rotation
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.tools.cell import scenarios
 from backend.app.tools.robotics.frames import fit_support
-from backend.app.tools.robotics.grasp_binding import propose_grasps
 from backend.app.tools.robotics.scene import model_for
 from backend.app.tools.robotics.scenario import run_scenario
 from backend.app.tools.robotics.trajectory import serialize_playback
@@ -76,12 +75,14 @@ def reference_rules():
 def preview_scenario(source_id, size):
     base = scenarios()[0]
     random = Random(source_id)
-    yaw_deg = random.choice((-1, 1)) * random.uniform(6, 12)
-    rotation = Rotation.from_euler("z", yaw_deg, degrees=True) * base.pose.rotation
+    yaw_deg = random.choice((-1, 1)) * random.uniform(4, 8)
+    rotation = Rotation.from_euler("z", yaw_deg, degrees=True)
     center = np.asarray(size) / 2
-    origin = np.asarray(base.pose.apply(center)) - rotation.apply(center)
+    origin = np.asarray(base.pose.xyz_mm) - rotation.apply(center)
     pose = base.pose.model_copy(update={"xyz_mm": tuple(origin), "xyzw": tuple(rotation.as_quat())})
-    scenario = base.model_copy(update={"scenario_id": f"{base.tray_position}-preview", "orientation": "preview", "pose": pose})
+    scenario = base.model_copy(update={
+        "scenario_id": f"{base.tray_position}-preview", "orientation": "preview", "yaw_deg": None, "pose": pose,
+    })
     return fit_support(scenario, size), yaw_deg
 
 
@@ -128,10 +129,7 @@ async def original_playback(jobs, store, job):
     size = [b - a for a, b in zip(low, high, strict=True)]
     part = dict(zip(("part.length", "part.width", "part.height"), size, strict=True))
     program, _, _ = candidate("original-program-r1", mesh["revision"], reference_rules(), part)
-    jobs.stage(job, "plan_grasps")
-    supports = await asyncio.to_thread(propose_grasps, geometry, grasp_x_mm=size[0] / 2)
-    program = program.model_copy(update={"grasp_supports": supports, "transfer_height_mm": 250,
-                                         "gripper_control": "bilateral-contact"})
+    program = program.model_copy(update={"transfer_height_mm": 250})
     model = model_for(size)
     directory = store.attempt_dir(job.id, job.attempt)
     cancelled = Event()
