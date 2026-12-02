@@ -131,7 +131,12 @@ async def reconstruct(jobs, store, job, source, provider, *, context=()):
         if last_measured is None:
             raise ValueError(f"CAD could not produce a measurable model: {result['diagnostic']}")
         result = last_measured
-    return reconstruction_publication(store, source, revision, result)
+    publication = reconstruction_publication(store, source, revision, result)
+    if result["status"] == "passed":
+        from backend.app.tools.drawing import original_review
+
+        return await original_review(store, job, publication)
+    return publication
 
 
 def reconstruction_publication(store, source, revision, result):
