@@ -6,10 +6,12 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { geometryFor, triangleFace, type MeshData } from "./mesh";
 
-export function PartViewer({ data, copy, onFace }: {
+export function PartViewer({ data, copy, onFace, overlay, focus }: {
   data: MeshData;
   copy: { resetView: string; viewerError: string; modelView: string };
   onFace?: (face: string | null) => void;
+  overlay?: MeshData;
+  focus?: [number, number, number] | null;
 }) {
   const mount = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -37,11 +39,19 @@ export function PartViewer({ data, copy, onFace }: {
     const material = new MeshStandardMaterial({ color: "#5186bb", roughness: .48, metalness: .12 });
     const object = new Mesh(geometry, material);
     scene.add(object, new AmbientLight(0xffffff, 1.45));
+    const overlayGeometry = overlay ? geometryFor(overlay) : null;
+    const overlayMaterial = overlayGeometry ? new MeshStandardMaterial({
+      color: "#e25358", transparent: true, opacity: .43, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1,
+    }) : null;
+    if (overlayGeometry && overlayMaterial) {
+      scene.add(new Mesh(overlayGeometry, overlayMaterial));
+    }
     const key = new DirectionalLight(0xffffff, 2.4);
     key.position.set(1, -3, 5);
     scene.add(key);
     const sphere = geometry.boundingSphere;
-    const center = sphere?.center ?? new Vector3();
+    const center = focus ? new Vector3(...focus) : sphere?.center ?? new Vector3();
     const radius = Math.max(sphere?.radius ?? 1, 1);
     const camera = new PerspectiveCamera(38, 1, radius * .002, radius * 100);
     camera.up.set(0, 0, 1);
@@ -82,11 +92,13 @@ export function PartViewer({ data, copy, onFace }: {
       controls.dispose();
       geometry.dispose();
       material.dispose();
+      overlayGeometry?.dispose();
+      overlayMaterial?.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };
   // Keep the viewport, camera and orbit controller attached to the same mesh.
-  }, [data]);
+  }, [data, overlay, focus]);
 
   return <div className="viewer">
     <div className="viewport" ref={mount} />

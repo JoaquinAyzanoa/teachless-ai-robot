@@ -15,6 +15,8 @@ export const text = {
     preparingMesh: "Preparing the 3D preview…", original: "Original", face: "Face",
     sketch: "Drawing photo", missingMeasures: "Missing measurements", measuresSaved: "Measurements saved",
     unit: "Unit", through: "Through hole",
+    compare: "Compare reconstruction", closeComparison: "Return to original",
+    reconstruction: "Reconstruction", measuredDifference: "Measured difference",
     stepError: "The STEP preview could not be opened. Check the job details in the conversation.",
   },
   de: {
@@ -31,6 +33,8 @@ export const text = {
     preparingMesh: "3D-Vorschau wird vorbereitet…", original: "Original", face: "Fläche",
     sketch: "Foto der Zeichnung", missingMeasures: "Fehlende Maße", measuresSaved: "Maße gespeichert",
     unit: "Einheit", through: "Durchgangsbohrung",
+    compare: "Rekonstruktion vergleichen", closeComparison: "Zum Original zurück",
+    reconstruction: "Rekonstruktion", measuredDifference: "Gemessene Abweichung",
     stepError: "Die STEP-Vorschau konnte nicht geöffnet werden. Prüfen Sie die Auftragsdetails im Chat.",
   },
 } satisfies Record<Locale, Record<string, string>>;

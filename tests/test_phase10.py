@@ -1,0 +1,132 @@
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from backend.app.infra.cad_runner import run_cad
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_real_cad_report_identifies_omitted_wrong_and_added_geometry(tmp_path):
+    try:
+        podman = subprocess.run(
+            ["podman", "image", "exists", "teachless-cad:local"], capture_output=True, timeout=4,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("Podman CAD image is unavailable")
+    if podman.returncode:
+        pytest.skip("Run scripts/setup before running the STEP integration test")
+    inputs, outputs = tmp_path / "input", tmp_path / "output"
+    inputs.mkdir()
+    outputs.mkdir()
+    for source in ("compare.py", "inspect_shape.py"):
+        (inputs / source).write_bytes((ROOT / "runners/cad" / source).read_bytes())
+    (inputs / "compare_cases.py").write_text("""
+import json
+from pathlib import Path
+import cadquery as cq
+from compare import compare
+
+def housing(left):
+    result = cq.Workplane("XY").box(50, 40, 16, centered=(False, False, False))
+    for x, diameter in [(12, left), (34, 8)]:
+        if diameter:
+            result = result.cut(cq.Workplane("XY").center(x, 20).circle(diameter / 2).extrude(16))
+    return result.val()
+
+reference = housing(8)
+missing = compare(reference, housing(None), .1)
+assert not missing["passed"] and missing["complete"]
+assert any(d["reason"] == "missing-cylinder" for d in missing["discrepancies"])
+changed = compare(reference, housing(9), .1)
+assert not changed["passed"] and changed["complete"]
+assert any(d["reason"] == "diameter_mm" and abs(d["actual_mm"] - d["expected_mm"] - 1) < 1e-8
+           for d in changed["discrepancies"])
+assert abs(changed["source_to_model"]["distance_mm"] - .5) < .02
+projection = cq.Workplane("XY").box(5, 5, 3).translate((25,20,16)).val()
+added = compare(reference, reference.fuse(projection), .1)
+assert not added["passed"] and added["model_to_source"]["distance_mm"] > 1
+identical = compare(reference, housing(8), .1)
+assert identical["passed"], identical
+within_tolerance = compare(reference, housing(8.04), .1)
+assert within_tolerance["passed"], within_tolerance
+Path("/output/check.json").write_text(json.dumps({"changed":changed["discrepancies"]}))
+""")
+    try:
+        run_cad(inputs, outputs, "compare_cases.py")
+    except subprocess.CalledProcessError as error:
+        pytest.fail(error.stderr or error.stdout)
+    assert json.loads((outputs / "check.json").read_text())["changed"]
+
+
+def test_sketch_comparison_uses_independent_named_measures():
+    from backend.app.agents.cad.reconstruct import sketch_differences
+    from backend.app.domain.geometry_report import BuildProposal
+    from backend.app.domain.sketch import Sketch
+
+    sketch = Sketch.model_validate({
+        "views": ["front"],
+        "observations": [{"kind": "numeric", "field_id": "length", "feature_id": "body",
+                          "label": "Length", "value": 2, "unit": "cm",
+                          "region": {"xmin": .1, "xmax": .9, "ymin": .1, "ymax": .2}}],
+    })
+    plan = BuildProposal.model_validate({
+        "script": "unused", "parameters_mm": {"length": 20},
+        "bindings": [{"field_id": "length", "measure": "extent", "axis": 0}],
+    })
+    assert not sketch_differences(sketch, plan, {"size_mm": [20.05, 2, 1], "faces": []})
+    difference = sketch_differences(sketch, plan, {"size_mm": [21, 2, 1], "faces": []})[0]
+    assert (difference["expected_mm"], difference["actual_mm"]) == (20, 21)
+
+
+def test_worker_rebuilds_after_measured_rejection(tmp_path):
+    import asyncio
+
+    from backend.app.storage.artifacts import ArtifactStore
+    from backend.app.storage.db import Database
+    from backend.app.storage.jobs import Jobs
+    from backend.app.worker import run_job
+    from backend.app.workflows.publish import publish
+
+    try:
+        if subprocess.run(["podman", "image", "exists", "teachless-cad:local"],
+                          capture_output=True, timeout=4).returncode:
+            pytest.skip("Podman CAD image is unavailable")
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("Podman CAD image is unavailable")
+    jobs = Jobs(Database(tmp_path / "session.sqlite"))
+    store = ArtifactStore(tmp_path)
+    session = jobs.create_session({"cell_version": "cell-v1"})
+    step = tmp_path / "source.step"
+    step.write_bytes((ROOT / "fixtures/parts/housing/housing.step").read_bytes())
+    original = store.seal(step, "upload", "step")
+    with jobs.db.transaction() as conn:
+        jobs.insert_artifact(conn, session, original)
+    jobs.submit(session, "read", "chat", {"message": "Read the original", "artifact_id": original.id}, None)
+    job = jobs.claim()
+
+    class CADProvider:
+        count = 0
+
+        async def complete(self, prompt, messages, tools):
+            self.count += 1
+            if self.count > 1:
+                assert "diameter_mm" in messages[0]["content"] and "Previous measured diagnosis" in messages[0]["content"]
+            source = (ROOT / "fixtures/parts/housing/build.py").read_text().split('if __name__')[0]
+            args = {
+                "script": source.replace(
+                    "def build(length=100, left_diameter=8, right_diameter=8):",
+                    "def build(p):\n    length, left_diameter, right_diameter = p['length'], p['left'], p['right']",
+                ),
+                "parameters_mm": {"length": 100, "left": 9 if self.count == 1 else 8, "right": 8},
+            }
+            return "tool_use", [{"type": "tool_use", "name": "submit_result",
+                                 "id": f"build-{self.count}", "input": args}]
+
+    provider = CADProvider()
+    result = asyncio.run(run_job(jobs, store, job, provider))
+    assert provider.count == 2
+    assert publish(jobs, job, result) == "completed"
+    assert result.events[0]["value"]["passed"]

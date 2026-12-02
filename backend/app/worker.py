@@ -14,6 +14,19 @@ from backend.app.workflows.publish import Publication, publish
 
 
 async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, memory=None) -> Publication:
+    if job.operation == "build_original":
+        if provider is None:
+            raise RuntimeError("Claude provider is unavailable")
+        from backend.app.agents.cad.reconstruct import reconstruct
+
+        with jobs.db.connect() as conn:
+            session_context = json.loads(jobs.session_row(conn, job.session_id)["context_json"])
+        source = jobs.artifact(job.session_id, job.payload["artifact_id"])
+        observations = await memory(job, "cad", "Reconstruct the submitted part", session_context) if memory else []
+        return await reconstruct(
+            jobs, store, job, source, provider,
+            context=[f"{item.memory_id}: {item.summary}" for item in observations],
+        )
     if job.operation == "answer_fields":
         from backend.app.tools.sketch import complete_fields
 
@@ -35,6 +48,14 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
             artifact = jobs.artifact(job.session_id, artifact_id)
             if artifact["kind"] in {"png", "jpeg", "webp"}:
                 return await analyze_photo(jobs, store, job, provider, artifact, context.get("locale"))
+            if artifact["kind"] == "step" and job.source_revision is None:
+                from backend.app.agents.cad.reconstruct import reconstruct
+
+                observations = await memory(job, "cad", job.payload["message"], context) if memory else []
+                return await reconstruct(
+                    jobs, store, job, artifact, provider,
+                    context=[f"{item.memory_id}: {item.summary}" for item in observations],
+                )
         message = job.payload["message"]
         memories = await memory(job, "director", message, context) if memory else []
         if memories:
@@ -74,7 +95,13 @@ async def work(jobs: Jobs, store: ArtifactStore, provider=None, memory=None) -> 
                     task.cancel()
                     break
             result = await task
-            publish(jobs, job, result)
+            status = publish(jobs, job, result)
+            if status == "completed":
+                for event in result.events:
+                    if event.get("name") == "sketch.ready" and not event["value"]["missing"]:
+                        artifact_id = event["value"]["artifact_id"]
+                        jobs.submit(job.session_id, f"build:{artifact_id}", "build_original",
+                                    {"artifact_id": artifact_id}, job.source_revision)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
                 task.cancel()

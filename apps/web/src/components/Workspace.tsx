@@ -3,6 +3,7 @@ import { artifactUrl, type Attachment, type SessionEvent } from "../api/session"
 import type { Copy } from "../i18n/text";
 import { custom } from "../state/sessionReducer";
 import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
+import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
 
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
@@ -23,9 +24,11 @@ export function Workspace({ copy, session, attachment, events, sketchFocus }: {
   const [mesh, setMesh] = useState<{ id: string; data: MeshData } | null>(null);
   const [face, setFace] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
 
   useEffect(() => {
     setFace(null);
+    setComparisonOpen(false);
     setError(false);
     if (!meshId) return;
     const controller = new AbortController();
@@ -42,6 +45,8 @@ export function Workspace({ copy, session, attachment, events, sketchFocus }: {
 
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
+  const reconstruction = events.map(({ event }) => custom(event, "cad.reconstructed"))
+    .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Reconstruction | undefined;
   const model = mesh?.id === meshId ? mesh?.data : null;
   return <section className="panel workspace" aria-label={copy.workspace}>
     <h2>{copy.workspace}</h2>
@@ -50,8 +55,12 @@ export function Workspace({ copy, session, attachment, events, sketchFocus }: {
         <strong>{attachment.filename}</strong>
         <span>{copy.original} · {attachment.revision_id.slice(0, 15)}</span>
         {face && <span>{copy.face} {face}</span>}
+        {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>
+          {comparisonOpen ? copy.closeComparison : copy.compare}
+        </button>}
       </div>
-      {model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
+      {comparisonOpen && reconstruction ? <Comparison key={reconstruction.revision_id} session={session} result={reconstruction} copy={copy} />
+        : model ? <Suspense fallback={<div className="canvas">{copy.preparingMesh}</div>}>
           <PartViewer data={model} copy={copy} onFace={setFace} />
         </Suspense>
         : sketch ? <SketchOverlay sketch={sketch} session={session} fieldId={sketchFocus} copy={copy} />

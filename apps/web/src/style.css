@@ -65,3 +65,7 @@ label { display: grid; gap: 5px; }
 .missing fieldset { border: 1px solid var(--line); border-radius: 10px; }
 .missing input[type=number] { width: 7em; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .checkbox { display: flex; align-items: center; }
+.comparison { display: grid; align-content: start; gap: 7px; }
+.comparison p { margin: 0; }
+.blue-marker { color: #1a6ff0; }
+.red-marker { color: #dc2626; }
