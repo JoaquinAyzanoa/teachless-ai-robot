@@ -143,6 +143,7 @@ label { display: grid; gap: 5px; }
 .review[data-decision=accept] .review-status { color: #0a6d4d; }
 .review[data-decision=reject] .review-status { color: var(--error); }
 .review[data-decision=comment] .review-status { color: var(--secondary); }
+.review-next-step { margin: 6px 0 0 26px; color: var(--secondary); font-size: .8rem; }
 .review-actions { margin-top: 10px; }
 .review-actions button { padding: 6px 12px; font-size: .8rem; }
 .review-actions .review-comment-toggle { border-color: transparent; background: transparent; color: #315885; }

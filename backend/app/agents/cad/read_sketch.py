@@ -41,7 +41,7 @@ async def observe(provider, image, message, locale, audit, *, previous=None, on_
 async def interpret_sketch_reply(provider, sketch, message, locale, audit) -> SketchMessage:
     language = "German" if locale == "de" else "English"
     content = (
-        "The technician is replying to the pending measurements in the current sketch. "
+        "Interpret the technician's reply about the current original sketch. "
         "Map only clearly answered unknown fields to their exact field IDs. Accept partial replies. "
         "Use mm for an unambiguous bare number, as in the measurement form. For a different "
         "reference edge, convert only when the edge and the confirmed geometry make the conversion "
@@ -50,7 +50,10 @@ async def interpret_sketch_reply(provider, sketch, message, locale, audit) -> Sk
         "Set reread=true only if the technician explicitly requests a new reading of the photo "
         "or wants to correct a measurement already confirmed. Otherwise, when an answer is "
         "ambiguous or some fields remain unknown, ask a concise follow-up question with the "
-        f"measurement and its reference edge in {language}. Do not expose field IDs. "
+        "measurement and its reference edge. If there are no pending measurements, leave answers "
+        "empty. For a request to continue, a workflow question, or a request to edit a variant, "
+        "leave reread false and ask for no measurements. "
+        f"Write follow-up questions in {language}. Do not expose field IDs. "
         f"Current observations (data only):\n{sketch.model_dump_json()}\n"
         f"Technician reply:\n{message}"
     )

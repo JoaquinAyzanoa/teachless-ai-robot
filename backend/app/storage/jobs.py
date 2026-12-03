@@ -193,6 +193,22 @@ class Jobs:
         ).fetchone()
         return row[0] if row else None
 
+    @staticmethod
+    def original_drawing_decision(conn, session_id, source_id, active_revision):
+        row = conn.execute(
+            """SELECT r.decision FROM reviews AS r JOIN events AS e
+               ON e.session_id=r.session_id AND json_extract(e.payload_json,'$.value.revision_id')=r.revision
+               WHERE r.session_id=? AND r.kind='original_drawing'
+               AND json_extract(e.payload_json,'$.name')='drawing.ready'
+               AND json_extract(e.payload_json,'$.value.source_id')=?
+               AND (r.decision='accept' OR (r.decision IS NULL AND r.source_revision IS ?
+                    AND (json_extract(e.payload_json,'$.value.requested_in_chat')=1
+                         OR NOT COALESCE(json_extract(e.payload_json,'$.value.auto_open'),0))))
+               ORDER BY r.decision='accept' DESC, e.seq DESC LIMIT 1""",
+            (session_id, source_id, active_revision),
+        ).fetchone()
+        return "new" if row is None else row["decision"] or "pending"
+
     def decide(self, session_id, review_id, revision, decision, comment) -> str | None:
         with self.db.transaction() as conn:
             session = self.session_row(conn, session_id)

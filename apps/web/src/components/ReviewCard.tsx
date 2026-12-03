@@ -9,8 +9,8 @@ export type Review = {
 
 const statuses = { accept: "accepted", reject: "rejected", comment: "commented" } as const;
 
-export function ReviewCard({ review, copy, decide }: {
-  review: Review; copy: Copy;
+export function ReviewCard({ review, copy, decide, nextStep }: {
+  review: Review; copy: Copy; nextStep?: string;
   decide: (review: Review, decision: string, comment: string) => Promise<void>;
 }) {
   const [comment, setComment] = useState("");
@@ -41,6 +41,7 @@ export function ReviewCard({ review, copy, decide }: {
       <strong>{label}</strong>
       <span className="review-status">{status ? copy[status] : copy.pending}</span>
     </div>
+    {nextStep && <p className="review-next-step">{nextStep}</p>}
     {!review.decision && <>
       {showComment && <label className="review-comment">{copy.observation}
         <textarea value={comment} onChange={(event) => setComment(event.target.value)} />

@@ -17,9 +17,9 @@ from backend.app.domain.sketch import Numeric, Sketch, Unknown
 from backend.app.infra.settings import ClaudeSettings
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.jobs import Conflict
-from backend.app.tools.sketch import orient
+from backend.app.tools.sketch import orient, sketch_publication
 from backend.app.worker import run_job
-from backend.app.workflows.publish import publish
+from backend.app.workflows.publish import Publication, publish
 
 
 def test_exif_orientation_applies_to_uploaded_working_image(tmp_path):
@@ -255,3 +255,87 @@ def test_only_the_drawing_from_the_latest_sketch_can_be_approved(tmp_path, monke
         jobs.decide(session, "review-first", "first", "accept", None)
     assert jobs.decide(session, "review-corrected", "corrected", "accept", None) == "corrected"
     assert jobs.claim().payload == {"artifact_id": "mesh-corrected", "source_id": "photo"}
+
+
+def test_continue_after_correcting_a_sketch_keeps_its_review_and_then_guides_editing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    jobs = service_jobs()
+    store = ArtifactStore(tmp_path)
+    session = jobs.create_session({"locale": "en"})
+    image = tmp_path / "photo.png"
+    Image.new("RGB", (40, 20)).save(image)
+    photo = store.seal(image, "source", "png")
+    with jobs.db.transaction() as conn:
+        jobs.insert_artifact(conn, session, photo)
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded", "value": {"artifact_id": photo.id}})
+    jobs.submit(session, "corrected-measurement", "answer_fields", {}, None)
+    record = jobs.claim()
+    sketch = Sketch.model_validate({"views": ["top"], "observations": [{
+        "kind": "numeric", "field_id": "width", "feature_id": "body", "label": "Part width",
+        "value": 40, "unit": "mm", "source": "technician", "region": {"xmin": 0, "xmax": .2, "ymin": 0, "ymax": .2},
+    }]})
+    corrected = sketch_publication(store, record, sketch, photo.id, photo.id, (40, 20), "source")
+    assert publish(jobs, record, corrected) == "completed"
+    build = jobs.claim()
+    assert build.operation == "build_original"
+    drawing_path = store.attempt_dir(build.id, build.attempt) / "drawing.svg"
+    drawing_path.write_text("<svg/>")
+    drawing = store.seal(drawing_path, "verified-r1", "drawing")
+    assert publish(jobs, build, Publication((drawing,), "original_drawing", events=(
+        {"type": "CUSTOM", "name": "drawing.ready", "value": {
+            "source_id": corrected.artifacts[0].id, "revision_id": "verified-r1", "mesh_id": "reviewed-mesh",
+        }},
+    ))) == "completed"
+    review = jobs.events(session)[-2]["payload"]["value"]
+
+    class UnneededVision:
+        async def complete(self, *_):
+            pytest.fail("Continue should reuse the drawing review without reading the photo")
+
+    def send(command_id, revision, message, provider=None):
+        jobs.submit(session, command_id, "chat", {"message": message, "artifact_id": photo.id}, revision)
+        job = jobs.claim()
+        reply = asyncio.run(run_job(jobs, store, job, provider or UnneededVision()))
+        assert publish(jobs, job, reply) == "completed"
+        event, = reply.events
+        assert event["name"] == "chat.reply"
+        return event["value"]["text"]
+
+    assert "Accept the original drawing" in send("continue-before-review", None, "Please continue.")
+    assert jobs.decide(session, review["review_id"], "verified-r1", "accept", None) == "verified-r1"
+    simulation = jobs.claim()
+    assert simulation.operation == "simulate_reference"
+    assert publish(jobs, simulation, Publication()) == "completed"
+    assert "Select a dimension" in send("continue-after-review", "verified-r1", "Continúa")
+
+    class TextReply:
+        async def complete(self, prompt, messages, tools):
+            assert isinstance(messages[0]["content"], str)
+            assert "Can we move on to the next part?" in messages[0]["content"]
+            return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "next-step",
+                                 "input": {"answers": {}, "reread": False, "question": ""}}]
+
+    assert "Select a dimension" in send(
+        "ask-next-step", "verified-r1", "Can we move on to the next part?", TextReply(),
+    )
+    assert jobs.claim() is None
+    assert sum(e["payload"].get("name") == "sketch.ready" for e in jobs.events(session)) == 1
+
+    class CorrectOriginal:
+        async def complete(self, prompt, messages, tools):
+            content = messages[0]["content"]
+            if isinstance(content, str):
+                result = {"reread": True, "answers": {}, "question": ""}
+            else:
+                assert content[0]["type"] == "image"
+                result = sketch.model_dump(mode="json")
+                result["observations"][0]["value"] = 42
+            return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "correction", "input": result}]
+
+    jobs.submit(session, "correct-accepted-original", "chat", {
+        "message": "Correct the original width to 42 mm.", "artifact_id": photo.id,
+    }, "verified-r1")
+    correction = jobs.claim()
+    result = asyncio.run(run_job(jobs, store, correction, CorrectOriginal()))
+    assert publish(jobs, correction, result) == "completed"
+    assert jobs.claim().operation == "build_original"

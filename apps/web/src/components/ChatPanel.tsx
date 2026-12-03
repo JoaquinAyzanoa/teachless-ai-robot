@@ -114,6 +114,9 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const showEditingReview = acceptedVariant && !editingInProgress && finishedAt === undefined && !rulesAlreadyReviewed;
   const activeSketch = [...attachmentEvents].reverse().map(({ event }) => custom(event, "sketch.ready"))
     .find((value) => value?.source_id === attachment?.artifact_id) as Sketch | undefined;
+  const activeSketchDrawing = activeSketch && [...attachmentEvents].reverse()
+    .map(({ event }) => custom(event, "drawing.ready"))
+    .find((drawing) => drawing?.source_id === activeSketch.artifact_id);
   const sketchIds = new Set(events.flatMap(({ event }) => {
     const sketch = custom(event, "sketch.ready");
     return sketch ? [sketch.artifact_id] : [];
@@ -255,6 +258,9 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             (!review.decision && review.kind === "variant_drawing" && variants.get(review.revision_id) !== revision) ||
             (!review.decision && review.source_id && review.source_id !== attachment?.artifact_id))) return null;
         return review ? <ReviewCard key={seq} review={review} copy={copy}
+          nextStep={review.kind === "original_drawing" && review.decision === "accept" &&
+            review.revision_id === revision && review.revision_id === activeSketchDrawing?.revision_id &&
+            !editingInProgress ? copy.selectSketchEdit : undefined}
           decide={async (review, decision, comment) => {
             await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
               decision, comment: comment || null }, review.revision_id);

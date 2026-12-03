@@ -55,6 +55,7 @@ test("one card focuses two different regions and submits both measurements", asy
 test("a stopped sketch reconstruction shows what to fix and a verified plan opens for review", async ({ page }) => {
   const metadata = { jobId: "sketch-cad", attempt: 1 };
   let verified = false;
+  let approved = false;
   const diagnostic = [{
     field_id: "hole_center_y", field_label: "Hole center from the front edge",
     reason: "measurement-difference", expected_mm: 20, actual_mm: 36,
@@ -81,11 +82,19 @@ test("a stopped sketch reconstruction shows what to fix and a verified plan open
         event("drawing.ready", { source_id: "sketch", revision_id: "r1", drawing_id: "drawing",
           mapping_id: "drawing-map", mesh_id: "sketch-mesh" }, true),
         event("review.requested", { review_id: "r", revision_id: "r1", kind: "original_drawing" }, true),
+        ...(approved ? [event("review.decided", { review_id: "r", revision_id: "r1", decision: "accept" })] : []),
       ] : []),
       { type: "RUN_FINISHED", metadata },
     ];
-    await route.fulfill({ json: { ...snapshot, last_seq: events.length,
+    await route.fulfill({ json: { ...snapshot, active_revision: approved ? "r1" : null, last_seq: events.length,
       events: events.map((entry, index) => ({ seq: index + 1, event: entry })) } });
+  });
+  await page.route("**/commands", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      kind: "review", payload: { review_id: "r", revision_id: "r1", decision: "accept" },
+    });
+    approved = true;
+    await route.fulfill({ status: 202, json: { job_id: "review-test" } });
   });
   await page.route(/\/events\?/, (route) => route.fulfill({ status: 204 }));
   await page.route("**/artifacts/sketch-mesh", (route) => route.fulfill({ json: {
@@ -115,5 +124,9 @@ test("a stopped sketch reconstruction shows what to fix and a verified plan open
   await expect(workspace.getByRole("button", { name: "Return to source" })).toBeVisible();
   await expect(workspace.getByRole("link", { name: "Download SVG" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Accept", exact: true })).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => approved).toBe(true);
+  await page.reload();
+  await expect(page.getByText("Select a dimension in the drawing and describe the change.")).toBeVisible();
+  await expect(workspace.getByRole("link", { name: "Download SVG" })).toBeVisible();
 });

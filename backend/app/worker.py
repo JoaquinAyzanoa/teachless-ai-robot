@@ -17,22 +17,6 @@ from backend.app.workflows.publish import Publication, publish
 logger = logging.getLogger(__name__)
 
 
-def step_drawing_decision(conn, session_id, source_id, active_revision):
-    row = conn.execute(
-        """SELECT r.decision FROM reviews AS r JOIN events AS e
-           ON e.session_id=r.session_id AND json_extract(e.payload_json,'$.value.revision_id')=r.revision
-           WHERE r.session_id=? AND r.kind='original_drawing'
-           AND json_extract(e.payload_json,'$.name')='drawing.ready'
-           AND json_extract(e.payload_json,'$.value.source_id')=?
-           AND (r.decision='accept' OR (r.decision IS NULL AND r.source_revision IS ?
-                AND (json_extract(e.payload_json,'$.value.requested_in_chat')=1
-                     OR NOT COALESCE(json_extract(e.payload_json,'$.value.auto_open'),0))))
-           ORDER BY r.decision='accept' DESC, e.seq DESC LIMIT 1""",
-        (session_id, source_id, active_revision),
-    ).fetchone()
-    return "new" if row is None else row["decision"] or "pending"
-
-
 async def reconstruct_original(jobs, store, job, artifact, provider, load_context, revision):
     from backend.app.agents.cad.reconstruct import reconstruct
 
@@ -156,7 +140,7 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
                 return await reconstruct_original(jobs, store, job, artifact, provider, cad_context, revision)
             if artifact["kind"] == "step":
                 with jobs.db.connect() as conn:
-                    decision = step_drawing_decision(conn, job.session_id, artifact_id, revision)
+                    decision = jobs.original_drawing_decision(conn, job.session_id, artifact_id, revision)
                 if decision == "pending":
                     message = ("Prüfen Sie die Originalzeichnung, bevor Sie eine Änderung vornehmen."
                                if locale == "de" else "Review the original drawing before making a change.")
@@ -171,7 +155,6 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
             if artifact["kind"] in {"png", "jpeg", "webp"}:
                 from backend.app.tools.sketch import analyze_photo
 
-                handoff("cad")
                 return await finish_specialist(
                     "cad", job, revision, lambda: analyze_photo(jobs, store, job, provider, artifact, locale),
                 )
