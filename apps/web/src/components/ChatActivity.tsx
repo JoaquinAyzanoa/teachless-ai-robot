@@ -109,7 +109,7 @@ function StepRow({ step, copy, locale, session }: {
           {" "}<Assignee actor={step.actor} copy={copy} />
         </>}</span>
         {step.engine && <span className="trace-engine">{step.engine}</span>}
-        {saved && <output className="trace-count" aria-label={copy.memoryTokensSaved.replace("{percent}", saved)}>≈{saved}</output>}
+        {saved && <output className="trace-count">{copy.memoryTokensSaved.replace("{percent}", saved)}</output>}
         {outcome && <span className="trace-outcome">{outcome}</span>}
         {step.duration !== undefined && step.duration >= 100 &&
           <time className="trace-time" dateTime={`PT${step.duration / 1000}S`}>{duration(step.duration, locale)}</time>}
