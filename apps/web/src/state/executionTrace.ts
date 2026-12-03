@@ -28,6 +28,7 @@ const operationLabels: Partial<Record<string, keyof Copy>> = {
   chat: "director", preview_step: "stepPreview", build_original: "originalDrawing", build_step_original: "originalDrawing",
   edit_parameter: "variantDrawing", redraw_sheet: "drawing", discover_rules: "analyzeRules",
   compile_candidate: "candidate", validate_batch: "programCheck", correct_simulation: "proposedCorrection",
+  propose_grip_adjustment: "analyzeGrip",
   simulate_reference: "originalSimulation", prepare_step_simulation: "originalSimulation",
   prepare_release: "finalReview", answer_fields: "missingMeasures", review_rules: "ruleReview",
   correct_rule: "calculatePoints", status_probe: "workerStatus",
@@ -58,7 +59,8 @@ export function traceTitle(activity: Activity, copy: Copy) {
 
 function actorFor(operation?: string): Actor {
   switch (operation) {
-    case "chat": return "director";
+    case "chat":
+    case "propose_grip_adjustment": return "director";
     case "build_original":
     case "build_step_original":
     case "edit_parameter": return "cad";
@@ -87,6 +89,7 @@ const stages: Partial<Record<string, [keyof Copy, Actor, string?]>> = {
   plan_grasps: ["planGrasps", "simulator"], run_original: ["runOriginal", "simulator", "MuJoCo"],
   check_capacity: ["checkCapacity", "rules"],
   run_validation: ["runValidation", "simulator", "MuJoCo"], replay_export: ["replayExport", "simulator", "MuJoCo"],
+  propose_grip: ["analyzeGrip", "director", "Claude"],
   calculate_points: ["calculatePoints", "system"], verify_evidence: ["verifyEvidence", "system", "SQLite"],
 };
 

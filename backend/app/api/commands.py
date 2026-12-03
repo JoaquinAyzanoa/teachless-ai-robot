@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
 
+from backend.app.agents.reglas.recovery import grip_adjustment_command_id
 from backend.app.api.catalog import ProgramSelection, service_jobs
 from backend.app.domain.geometry import Contract, Identifier
 from backend.app.domain.program import CorrectRule
@@ -15,14 +16,14 @@ from backend.app.storage.jobs import Conflict, encode
 from backend.app.workflows.edit_selection import EditRequest
 from backend.app.workflows.reference_playback import ReferenceRefresh, refresh_inputs
 from backend.app.workflows.release import ReleaseDecision, decide as decide_release
-from backend.app.workflows.validate_batch import SimulationCorrection
+from backend.app.workflows.validate_batch import SimulationBatchRequest, SimulationCorrection
 
 router = APIRouter(prefix="/api/v1/sessions")
 
 
 class Command(Contract):
     command_id: Identifier
-    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "editing_decision", "review_rules", "correct_rule", "refresh_reference", "correct_simulation", "release"]
+    kind: Literal["chat", "status_probe", "cancel", "retry", "review", "locale", "select_program", "answer_fields", "edit_parameter", "editing_decision", "review_rules", "correct_rule", "refresh_reference", "correct_simulation", "propose_grip_adjustment", "release"]
     payload: dict
     revision_id: Identifier | None = None
 
@@ -118,6 +119,14 @@ def command(session_id: str, value: Command):
                 correction = SimulationCorrection.model_validate(value.payload)
                 jobs.artifact(session_id, correction.artifact_id)
                 payload = correction.model_dump(mode="json")
+            case "propose_grip_adjustment":
+                target = SimulationBatchRequest.model_validate(value.payload)
+                if jobs.artifact(session_id, target.artifact_id)["kind"] != "simulation_batch":
+                    raise ValueError("Expected a simulation batch")
+                return {"job_id": jobs.submit(
+                    session_id, grip_adjustment_command_id(target.artifact_id), value.kind,
+                    target.model_dump(mode="json"), value.revision_id,
+                )}
             case "refresh_reference":
                 target = ReferenceRefresh.model_validate(value.payload)
                 operation, payload = refresh_inputs(jobs, session_id, target.artifact_id)

@@ -96,10 +96,11 @@ test("the conversation reconstructs each validation and decision, and opens an e
     payload: { artifact_id: "artifact-4", decision: "revalidate" } });
 });
 
-test("a failed pickup offers a grip correction in the conversation and workspace", async ({ page }) => {
+test("the conversation and workspace show the origin of a grip correction", async ({ page }) => {
+  let evidence: "demo_validation" | "plant_procedure" = "demo_validation";
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const snapshot = await (await route.fetch()).json();
-    await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: 2, events: [
+    await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: 3, events: [
       { seq: 1, event: { type: "CUSTOM", name: "candidate.ready", value: {
         artifact_id: "program", revision_id: "c1", geometry_revision: "v1", points: [],
       }}},
@@ -108,7 +109,11 @@ test("a failed pickup offers a grip correction in the conversation and workspace
         scenario_ids: ["A-base-m8"], results: [{ scenario_id: "A-base-m8", status: "failed", trajectory: "a",
           diagnostic: { reason: "part did not center", step: "close", time: 5 } }],
         proposal: { grip_profile: "gradual", grip_depth_mm: 4, reason: "Increase pad engagement",
-          procedure: { source: { kind: "demo_validation" } } },
+          procedure: { source: { kind: evidence } } },
+      }}},
+      { seq: 3, event: { type: "CUSTOM", name: "chat.reply", value: {
+        text: "Inspect the condition of the finger pads.",
+        recommendation_source: "ai_general_knowledge",
       }}},
     ] } });
   });
@@ -119,14 +124,22 @@ test("a failed pickup offers a grip correction in the conversation and workspace
   });
   await page.goto("/");
   const chat = page.getByRole("region", { name: "Conversation" });
-  await expect(chat.getByText(/Proposed correction · Lower the jaws by 4 mm/)).toBeVisible();
-  await expect(chat.getByText(/Source · Demo validation/)).toBeVisible();
+  await expect(chat.getByText(/Company rules · Lower the jaws by 4 mm/)).toBeVisible();
+  await expect(chat.getByText("Company rules", { exact: true })).toBeVisible();
+  await expect(chat.getByText(/Source · Demo validation/)).toHaveCount(0);
+  await expect(chat.getByText("AI recommendation", { exact: true })).toBeVisible();
   await chat.getByRole("button", { name: "View scenarios" }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByRole("button", { name: /Pickup position A · −8°/ })).toContainText("Close gripper · The jaws closed without centering");
   await expect(grid.getByText(/Lower the jaws by 4 mm/)).toBeVisible();
-  await expect(grid.getByText("Agent recommendation · Proposed correction", { exact: true })).toBeVisible();
-  await expect(grid.getByText("Source · Demo validation", { exact: true })).toBeVisible();
+  await expect(grid.getByText("Company rules", { exact: true })).toBeVisible();
+  await expect(grid.getByText("Source · Demo validation", { exact: true })).toHaveCount(0);
+  evidence = "plant_procedure";
+  await page.reload();
+  await expect(chat.getByText("Company rules", { exact: true })).toBeVisible();
+  await chat.getByRole("button", { name: "View scenarios" }).click();
+  await expect(grid.getByText("Company rules", { exact: true })).toBeVisible();
+  await expect(grid.getByText("Source · Plant procedure", { exact: true })).toHaveCount(0);
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => action).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
     payload: { artifact_id: "batch-json", decision: "accept" } });
@@ -135,7 +148,7 @@ test("a failed pickup offers a grip correction in the conversation and workspace
 test("the final validation explains measured failures, uncertain results and a stopped worker", async ({ page }) => {
   const cases = ["A", "B"].flatMap((side) => ["m8", "m4", "p4", "p8"].map((turn) => `${side}-base-${turn}`));
   const metadata = { jobId: "validation-job", attempt: 1 };
-  let state: "blocked" | "inconclusive" | "interrupted" = "blocked";
+  let state: "blocked" | "proposal" | "review_tool" | "inconclusive" | "interrupted" = "blocked";
   await page.route(/\/api\/v1\/sessions\/[a-f0-9]+$/, async (route) => {
     const snapshot = await (await route.fetch()).json();
     const results = cases.map((id) => {
@@ -161,26 +174,80 @@ test("the final validation explains measured failures, uncertain results and a s
         { type: "CUSTOM", name: "simulation.completed", metadata, value: {
           batch_id: "batch", artifact_id: "batch-json", program_revision: "c1", geometry_revision: "v1",
           scenario_ids: cases, grip_profile: "gradual", results, proposal: null,
-          agent_recommendation: state === "blocked" ? { author: "agent", actions: ["review_gripper_approach", "review_jaw_contact"] } : undefined,
+          agent_recommendation: state !== "inconclusive" ? { author: "agent", actions: ["review_gripper_approach", "review_jaw_contact"] } : undefined,
         } }, { type: "RUN_FINISHED", metadata },
       ]),
+      ...(state === "proposal" ? [{ type: "CUSTOM", name: "simulation.grip_proposed", value: {
+        batch_id: "batch", artifact_id: "batch-json", proposal: {
+          origin: "ai", proposal_id: "grip-ai", grip_profile: "gradual", reason: "Raise the jaws to clear the tilted part.",
+          previous_settings: { grip_depth_mm: 4, stroke_per_second: .5 },
+          settings: { grip_depth_mm: 3, stroke_per_second: .35 },
+        },
+      } }] : []),
+      ...(state === "review_tool" ? [{ type: "CUSTOM", name: "simulation.grip_advice", value: {
+        batch_id: "batch", artifact_id: "batch-json", outcome: "review_tool",
+        reason: "Review jaw profiles that offer clearance during descent and bilateral contact after closing.",
+      } }] : []),
     ];
     await route.fulfill({ json: { ...snapshot, active_revision: "v1", last_seq: events.length,
       events: events.map((event, index) => ({ seq: index + 1, event })) } });
   });
   await page.route(/\/events\?/, (route) => route.fulfill({ status: 204 }));
+  let requested: unknown;
+  await page.route("**/commands", (route) => {
+    requested = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: { job_id: "ai-job" } });
+  });
+  await page.route("**/artifacts/recorded", (route) => route.fulfill({ json: {
+    geometry: [], status: "failed", frames: [
+      { t: 0, step: "approach", positions: [], quaternions: [] },
+      { t: 2, step: "lower", positions: [], quaternions: [] },
+      { t: 5, step: "close", positions: [], quaternions: [] },
+    ],
+  } }));
   await page.goto("/");
   const chat = page.getByRole("region", { name: "Conversation" });
   await expect(chat.getByText("Validation completed. Program blocked.")).toBeVisible();
   await expect(chat.getByText(/2 scenarios · Lower to grasp .*Largest measured overlap 1\.51 mm \(limit 1 mm\)/)).toBeVisible();
   await expect(chat.getByText(/2 scenarios · Close gripper · The jaws did not establish reliable contact/)).toBeVisible();
   await expect(chat.getByText(/Gradual grip was tested\. The cell has no further procedure/)).toBeVisible();
-  await expect(chat.getByText("Agent recommendation", { exact: true })).toBeVisible();
-  await expect(chat.getByText(/Inspect gripper clearance.*Check where both jaws/)).toBeVisible();
+  const simulationAdvice = "Agent recommendation";
+  await expect(chat.getByText(simulationAdvice, { exact: true })).toBeVisible();
+  await expect(chat.getByText(/Pickup position A · −8° · Watch the gripper lower/)).toBeVisible();
+  await expect(chat.getByText(/Pickup position A · \+8° · Watch the jaws close/)).toBeVisible();
   await chat.getByRole("button", { name: "View scenarios" }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Validation completed. Program blocked.")).toBeVisible();
-  await expect(grid.getByText("Agent recommendation", { exact: true })).toBeVisible();
+  await expect(grid.getByText(simulationAdvice, { exact: true })).toBeVisible();
+  await expect(grid.getByRole("button", { name: "Accept correction and rerun" })).toHaveCount(0);
+  await grid.getByRole("button", { name: "Open Pickup position A · −8°", exact: true }).click();
+  const playback = grid.getByRole("region", { name: "Robot simulation" });
+  await expect(playback.getByText("2.00 s · Lower to grasp")).toBeVisible();
+  await grid.getByRole("button", { name: "Open Pickup position A · +8°", exact: true }).click();
+  await expect(playback.getByText("5.00 s · Close gripper")).toBeVisible();
+  await grid.getByRole("button", { name: "Ask AI for a grip adjustment" }).click();
+  await expect.poll(() => requested).toMatchObject({ kind: "propose_grip_adjustment", revision_id: "v1",
+    payload: { artifact_id: "batch-json" } });
+  await expect(grid.getByText("The AI is reviewing the failed scenarios.")).toBeVisible();
+
+  state = "proposal";
+  await page.reload();
+  await expect(chat.getByText(/AI recommendation · Jaw depth 4 → 3 mm/)).toBeVisible();
+  await chat.getByRole("button", { name: "View scenarios" }).click();
+  await expect(grid.getByText("AI recommendation", { exact: true })).toBeVisible();
+  await expect(grid.getByText(/Closing speed 50 → 35%/)).toBeVisible();
+  await grid.getByText("Why this adjustment?", { exact: true }).click();
+  await expect(grid.getByText("Raise the jaws to clear the tilted part.")).toBeVisible();
+  await expect(grid.getByText("If accepted, run all eight scenarios with the same limits.")).toBeVisible();
+  await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
+  await expect.poll(() => requested).toMatchObject({ kind: "correct_simulation", revision_id: "v1",
+    payload: { artifact_id: "batch-json", decision: "accept", proposal_id: "grip-ai" } });
+
+  state = "review_tool";
+  await page.reload();
+  await expect(chat.getByText(/AI recommendation · Review a different gripper or jaw design/)).toBeVisible();
+  await chat.getByRole("button", { name: "View scenarios" }).click();
+  await expect(grid.getByText(/Review jaw profiles that offer clearance/)).toBeVisible();
   await expect(grid.getByRole("button", { name: "Accept correction and rerun" })).toHaveCount(0);
 
   state = "inconclusive";
@@ -188,7 +255,7 @@ test("the final validation explains measured failures, uncertain results and a s
   await expect(chat.getByText("Validation inconclusive.")).toBeVisible();
   await expect(chat.getByText(/1 scenario · Transfer part · Simulation sampling limit reached/)).toBeVisible();
   await expect(chat.getByText("Validation completed. Program blocked.")).toHaveCount(0);
-  await expect(chat.getByText("Agent recommendation", { exact: true })).toHaveCount(0);
+  await expect(chat.getByText(simulationAdvice, { exact: true })).toHaveCount(0);
 
   state = "interrupted";
   await page.reload();

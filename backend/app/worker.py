@@ -6,7 +6,7 @@ import json
 import logging
 
 from backend.app.agents.anthropic_client import AnthropicProvider, ProviderUnavailable
-from backend.app.agents.director.agent import finish_specialist, reply
+from backend.app.agents.director.agent import IndependentRecommendation, finish_specialist, reply
 from backend.app.domain.memory import estimate_memory_tokens, memory_lines
 from backend.app.infra.settings import ClaudeSettings, SemvecSettings, ServiceSettings
 from backend.app.storage.artifacts import ArtifactStore
@@ -39,6 +39,12 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.workflows.validate_batch import apply_correction
 
         return apply_correction(jobs, store, job)
+    if job.operation == "propose_grip_adjustment":
+        from backend.app.workflows.adjust_grip import propose_grip_adjustment
+
+        if provider is None:
+            raise RuntimeError("Claude provider is unavailable")
+        return await propose_grip_adjustment(jobs, store, job, provider)
     if job.operation == "prepare_step_simulation":
         from backend.app.workflows.reference_playback import prepare_step_simulation
 
@@ -164,8 +170,11 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
             provider, message, locale, context=director_notes,
             audit=lambda event: jobs.progress(job, event),
         )
-        return Publication(detail=answer.text, events=(
-            {"type": "CUSTOM", "name": "chat.reply", "value": {"text": answer.text}},
+        message_value = {"text": answer.text}
+        if isinstance(answer.output, IndependentRecommendation):
+            message_value = {"text": answer.output.text, "recommendation_source": "ai_general_knowledge"}
+        return Publication(detail=message_value["text"], events=(
+            {"type": "CUSTOM", "name": "chat.reply", "value": message_value},
         ))
     if job.operation != "status_probe":
         raise ValueError(f"Unknown operation: {job.operation}")

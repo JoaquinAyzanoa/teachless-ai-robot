@@ -18,13 +18,15 @@ import { EditingReview } from "./EditingReview";
 import { ChatActivity, TraceIcon } from "./ChatActivity";
 import { actorLabels, chatActivity } from "../state/executionTrace";
 
-function Message({ text, user, copy, cad }: { text: string; user?: boolean; copy: Copy; cad?: boolean }) {
+function Message({ text, user, copy, cad, recommendationSource }: {
+  text: string; user?: boolean; copy: Copy; cad?: boolean; recommendationSource?: string;
+}) {
   const author = user ? copy.you : cad ? copy.cadAgent : copy.director;
   return <article className={`message ${user ? "user" : "assistant"}`} aria-label={author}>
     {!user && <span className="message-author-icon"><TraceIcon name={cad ? "cad" : "director"} size={17} /></span>}
     <div className="message-content">
       <span className="message-author">{author}</span>
-      <p>{text}</p>
+      <p>{recommendationSource === "ai_general_knowledge" && <><b>{copy.aiRecommendation}</b> · </>}{text}</p>
     </div>
   </article>;
 }
@@ -244,7 +246,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         }
         if (user || response || editing || activity) return <Fragment key={seq}>
           {(user || response) && <Message text={user ? user.text : displayExplanation(response.text)}
-            user={!!user} copy={copy} cad={response?.author === "cad"} />}
+            user={!!user} copy={copy} cad={response?.author === "cad"} recommendationSource={response?.recommendation_source} />}
           {editing && <Message text={editing.decision === "finish" ? copy.editingFinishedMessage : copy.editingContinuedMessage} user copy={copy} />}
           {activity && !(activity.operation === "validate_batch" && activity.state === "completed" && activity.progress) &&
             <ChatActivity activity={activity} copy={copy} locale={locale} session={session}

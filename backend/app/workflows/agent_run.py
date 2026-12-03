@@ -35,7 +35,7 @@ class AgentResponse:
 
 async def run_agent(
     provider: Provider, prompt: str, content: str | list, tools: tuple[Tool, ...],
-    *, result_schema: type[BaseModel] | None = None,
+    *, result_schema: type[BaseModel] | None = None, require_result: bool = True,
     audit: Callable[[dict], None] = lambda _: None, max_turns: int = 12,
     on_result_start: Callable[[], None] | None = None,
 ) -> AgentResponse:
@@ -57,7 +57,7 @@ async def run_agent(
             raise ValueError("Claude reached the configured output limit")
         calls = [block for block in blocks if block["type"] == "tool_use"]
         if not calls:
-            if result_schema:
+            if result_schema and require_result:
                 raise ValueError("Claude did not submit the required structured result")
             return AgentResponse("".join(b.get("text", "") for b in blocks if b["type"] == "text"))
         history.append({"role": "assistant", "content": blocks})

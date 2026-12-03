@@ -1,4 +1,4 @@
-import { componentLabel, movementLabel, simulationReason } from "../i18n/labels";
+import { componentLabel, movementLabel, scenarioLabel, simulationReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import type { Batch, Diagnostic, Result } from "./validation";
 
@@ -8,11 +8,26 @@ type FailureGroup = {
   components: string[];
 };
 
+const inspectionChecks = {
+  review_gripper_approach: { step: "lower", reasons: ["collision", "insufficient clearance"], instruction: "reviewGripperApproach" },
+  review_jaw_contact: { step: "close", reasons: ["grasp contact missing", "part did not center"], instruction: "reviewJawContact" },
+} as const;
+
 function limitViolation(diagnostic?: Diagnostic | null) {
   if (diagnostic?.distance_mm == null) return -Infinity;
   const limit = diagnostic.required_mm ?? 0;
   return diagnostic.reason === "collision" || diagnostic.reason === "insufficient clearance"
     ? limit - diagnostic.distance_mm : diagnostic.distance_mm - limit;
+}
+
+function inspectionExample(results: Result[], step: string, reasons: readonly string[]) {
+  let example: Result | undefined;
+  for (const result of results) {
+    const diagnostic = result.diagnostic;
+    if (result.status !== "failed" || diagnostic?.step !== step || !reasons.includes(diagnostic.reason)) continue;
+    if (!example || limitViolation(diagnostic) > limitViolation(example.diagnostic)) example = result;
+  }
+  return example;
 }
 
 function groupFailures(results: Result[], copy: Copy) {
@@ -45,8 +60,9 @@ function explain({ diagnostic, components, count }: FailureGroup, format: Intl.N
     components.join(" / "), measurement].filter(Boolean).join(" · ");
 }
 
-export function ValidationOutcome({ batch, copy, locale, showRecovery = true }: {
+export function ValidationOutcome({ batch, copy, locale, showRecovery = true, inspectScenario }: {
   batch: Batch; copy: Copy; locale: string; showRecovery?: boolean;
+  inspectScenario?: (id: string) => void;
 }) {
   const groups = groupFailures(batch.results, copy);
   if (!groups.size) return null;
@@ -55,14 +71,31 @@ export function ValidationOutcome({ batch, copy, locale, showRecovery = true }: 
   const gripExhausted = batch.grip_profile === "gradual" && batch.results.some(({ status, diagnostic }) =>
     status === "failed" && (diagnostic?.step === "lower" || diagnostic?.step === "close"));
   const recoveryNote = gripExhausted ? copy.gripCorrectionExhausted : copy.noSimulationCorrection;
-  const recommendation = failed && !batch.proposal && showRecovery && batch.agent_recommendation?.author === "agent"
-    ? batch.agent_recommendation.actions.map((action) => action === "review_gripper_approach"
-      ? copy.reviewGripperApproach : copy.reviewJawContact).join(" ") : undefined;
+  const actions = failed && !batch.proposal && showRecovery && batch.agent_recommendation?.author === "agent"
+    ? batch.agent_recommendation.actions : [];
   const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return <div className="validation-outcome">
     <strong>{failed ? copy.validationBlocked : copy.validationInconclusive}</strong>
     <ul>{[...groups].map(([key, group]) => <li key={key}>{explain(group, format, copy)}</li>)}</ul>
     <p>{failed && !batch.proposal && showRecovery ? recoveryNote : copy.validationReleaseRequirement}</p>
-    {recommendation && <p><b>{copy.agentRecommendation}</b> · {recommendation}</p>}
+    {batch.gripAdvice && <p><b>{copy.aiRecommendation}</b> · {
+      batch.gripAdvice.outcome === "review_tool" ? copy.gripReviewTool : copy.gripNoAdjustment
+    }. {batch.gripAdvice.reason}</p>}
+    {actions.length > 0 && <>
+      <p><b>{copy.simulationRecommendation}</b></p>
+      <ul>{actions.map((action) => {
+        const { step, reasons, instruction } = inspectionChecks[action];
+        const example = inspectionExample(batch.results, step, reasons);
+        const scenario = example ? scenarioLabel(example.scenario_id, copy) : "";
+        return <li key={action}>
+          {example && inspectScenario
+            ? <button type="button" className="activity-action" onClick={() => inspectScenario(example.scenario_id)}>
+              {copy.openFailureScenario.replace("{scenario}", scenario)}
+            </button>
+            : scenario && <b>{scenario} ·</b>}
+          {" "}{copy[instruction]}
+        </li>;
+      })}</ul>
+    </>}
   </div>;
 }

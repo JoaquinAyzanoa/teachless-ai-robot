@@ -24,6 +24,23 @@ class GripSettings(Contract):
         return self
 
 
+class GripAdjustment(Contract):
+    grip_depth_mm: PositiveFloat
+    stroke_per_second: Annotated[float, Field(gt=0, le=1)]
+
+
+class GripAdvice(Contract):
+    outcome: Literal["adjust_grip", "no_adjustment", "review_tool"]
+    reason: str = Field(min_length=1, max_length=350)
+    adjustment: GripAdjustment | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (self.outcome == "adjust_grip") != (self.adjustment is not None):
+            raise ValueError("Only a grip adjustment can contain settings")
+        return self
+
+
 class GripRecoveryProcedure(Contract):
     procedure_id: Identifier
     revision: Identifier

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 
 import mujoco
 import pytest
@@ -23,6 +24,7 @@ from backend.app.workflows.compile_candidate import candidate
 from backend.app.workflows.publish import publish
 from backend.app.workflows.reference_playback import reference_rules
 from backend.app.workflows.validate_batch import apply_correction, load_program, validate_batch
+from backend.app.worker import run_job
 from test_grasp_binding import box_mesh
 
 
@@ -165,6 +167,110 @@ def test_exhausted_grip_review_is_advice_and_does_not_create_an_adjustment():
     assert event["value"]["agent_recommendation"] == advisory
     assert event["value"]["proposal"] is None
     assert "agent_recommendation" not in batch
+
+
+@pytest.mark.parametrize("outcome", ["adjust_grip", "no_adjustment", "review_tool"])
+def test_ai_grip_fallback_requires_approval_to_repeat_the_same_eight(tmp_path, monkeypatch, outcome):
+    from backend.app.workflows import validate_batch as validation
+    from backend.app.tools.cell import gradual_grip_settings, profile
+
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(validation, "model_for", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(validation, "approved_variant_mesh", lambda *_: None)
+    monkeypatch.setattr(validation, "serialize_playback", lambda *_: {})
+    monkeypatch.setattr(validation, "trace_digest", lambda _: "trace")
+    runs = []
+
+    def simulate(program, model, case, abort):
+        runs.append((case.scenario_id, program.profile_id, program.grip_settings))
+        diagnostic = None
+        if program.grip_settings.grip_depth_mm == 4 and abs(case.yaw_deg) == 8:
+            diagnostic = {"step": "lower", "reason": "collision", "time": 5,
+                          "distance_mm": -1.51, "required_mm": -1}
+        return {}, {"scenario_id": case.scenario_id, "status": "failed" if diagnostic else "passed",
+                    "diagnostic": diagnostic}
+
+    monkeypatch.setattr(validation, "run_scenario", simulate)
+    jobs = service_jobs()
+    store = ArtifactStore(tmp_path)
+    session = jobs.create_session({"locale": "en"}, revision="v1")
+    program, _, _ = candidate("set", "v1", reference_rules(),
+                              {"part.length": 100, "part.width": 70, "part.height": 16})
+    program = program.model_copy(update={"grip_profile": "gradual", "grip_settings": gradual_grip_settings(program.cell_version)})
+    path = tmp_path / "program.json"
+    path.write_text(program.model_dump_json())
+    artifact = store.seal(path, program.revision, "program_candidate")
+    with jobs.db.transaction() as conn:
+        jobs.insert_artifact(conn, session, artifact)
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "candidate.ready", "value": {
+            "artifact_id": artifact.id, "revision_id": program.revision, "geometry_revision": "v1",
+        }})
+    jobs.submit(session, "baseline", "validate_batch", {"artifact_id": artifact.id}, "v1")
+    first = jobs.claim()
+    batch = asyncio.run(run_job(jobs, store, first))
+    assert publish(jobs, first, batch) == "completed"
+    original = batch.events[0]["value"]
+    assert len(runs) == 8
+    assert sum(row["status"] == "passed" for row in original["results"]) == 4
+    assert original["proposal"] is None
+
+    class Claude:
+        async def complete(self, prompt, messages, tools):
+            context = json.loads(messages[0]["content"])
+            assert context["part_size_mm"] == [100, 70, 16]
+            assert context["validation_limits"] == profile().model_dump(mode="json")
+            assert context["scenarios"][0]["pickup"] == {"position": "A", "angle_deg": -8}
+            assert context["scenarios"][0]["diagnostic"]["distance_mm"] == -1.51
+            assert context["current_settings"] == program.grip_settings.model_dump(mode="json")
+            advice = {"outcome": outcome, "reason": "Review the available grip clearance."}
+            if outcome == "adjust_grip":
+                advice["adjustment"] = {"grip_depth_mm": 3, "stroke_per_second": .35}
+            return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "grip", "input": advice}]
+
+    proposal_job = jobs.claim()
+    assert proposal_job.operation == "propose_grip_adjustment"
+    client = TestClient(app)
+    url = f"/api/v1/sessions/{session}/commands"
+    target = {"artifact_id": original["artifact_id"]}
+
+    def submit(kind, payload):
+        response = client.post(url, json={"kind": kind, "command_id": kind, "revision_id": "v1", "payload": payload})
+        assert response.status_code == 202
+        return response.json()["job_id"]
+
+    assert submit("propose_grip_adjustment", target) == proposal_job.id
+    advice = asyncio.run(run_job(jobs, store, proposal_job, Claude()))
+    assert publish(jobs, proposal_job, advice) == "completed"
+    assert jobs.claim() is None
+    value = advice.events[0]["value"]
+    assert value["artifact_id"] == original["artifact_id"]
+    if outcome != "adjust_grip":
+        assert advice.events[0]["name"] == "simulation.grip_advice"
+        assert value["outcome"] == outcome and "proposal" not in value
+        assert len(runs) == 8
+        return
+
+    assert value["proposal"]["origin"] == "ai"
+    submit("correct_simulation", {**target, "decision": "accept", "proposal_id": value["proposal"]["proposal_id"]})
+    correction = jobs.claim()
+    accepted = asyncio.run(run_job(jobs, store, correction))
+    assert publish(jobs, correction, accepted) == "completed"
+    assert accepted.events[0]["value"]["origin"] == "ai"
+    repeat = jobs.claim()
+    assert repeat.operation == "validate_batch"
+    assert repeat.payload["scenario_ids"] == original["scenario_ids"]
+    assert repeat.payload["cell_digest"] == original["cell_digest"]
+    with pytest.raises(ValueError, match="limits have changed"):
+        asyncio.run(run_job(jobs, store, replace(repeat, payload={**repeat.payload, "cell_digest": "changed"})))
+    revised = load_program(jobs, store, session, repeat.payload["artifact_id"])
+    assert revised.model_dump(exclude={"revision", "grip_settings"}) == program.model_dump(exclude={"revision", "grip_settings"})
+    assert revised.grip_settings.model_dump() == {
+        **program.grip_settings.model_dump(), "grip_depth_mm": 3, "stroke_per_second": .35,
+    }
+    new_batch = asyncio.run(run_job(jobs, store, repeat))
+    assert publish(jobs, repeat, new_batch) == "completed"
+    assert [(scenario, policy) for scenario, policy, _ in runs[:8]] == [(scenario, policy) for scenario, policy, _ in runs[8:]]
+    assert jobs.claim().operation == "prepare_release"
 
 
 def test_saved_failed_closure_offers_an_adjustment_and_rechecks_all_eight(tmp_path, monkeypatch):

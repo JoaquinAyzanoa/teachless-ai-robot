@@ -212,3 +212,32 @@ def test_memory_estimate_compares_prompt_context_with_all_eligible_history(tmp_p
     event, = [e["payload"]["value"] for e in jobs.events(session) if e["payload"].get("name") == "memory.consulted"]
     assert event["estimated_input_tokens"] == {"selected": 53, "eligible": 80}
     assert set(provider.context) < set(previous)
+
+
+@pytest.mark.parametrize("recommendation", [False, True])
+def test_director_attributes_only_explicit_general_knowledge_advice(tmp_path, recommendation):
+    from backend.app.storage.artifacts import ArtifactStore
+    from backend.app.worker import run_job
+
+    text = "Inspect the condition of the finger pads." if recommendation else "The review is pending."
+
+    class Director:
+        async def complete(self, system, messages, tools):
+            assert "general AI knowledge" in system
+            assert [tool["name"] for tool in tools] == ["submit_result"]
+            if recommendation:
+                return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "advice",
+                                     "input": {"text": text}}]
+            return "end_turn", [{"type": "text", "text": text}]
+
+    jobs = Jobs(Database(tmp_path / "session.sqlite"))
+    session = jobs.create_session({"locale": "en"})
+    message = "What would you recommend?" if recommendation else "Is the review pending?"
+    jobs.submit(session, "chat", "chat", {"message": message}, None)
+    result = asyncio.run(run_job(jobs, ArtifactStore(tmp_path), jobs.claim(), Director()))
+    reply, = result.events
+    assert reply["name"] == "chat.reply"
+    expected = {"text": text}
+    if recommendation:
+        expected["recommendation_source"] = "ai_general_knowledge"
+    assert reply["value"] == expected

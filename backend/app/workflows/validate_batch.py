@@ -18,10 +18,14 @@ from backend.app.tools.robotics.trajectory import serialize_playback
 from backend.app.workflows.publish import Publication
 
 
-class SimulationCorrection(Contract):
+class SimulationBatchRequest(Contract):
     artifact_id: Identifier
+
+
+class SimulationCorrection(SimulationBatchRequest):
     decision: Literal["accept", "reject", "comment", "revalidate"]
     comment: str = Field(default="", max_length=4000)
+    proposal_id: Identifier | None = None
 
 
 def load_program(jobs, store, session, artifact_id):
@@ -31,21 +35,46 @@ def load_program(jobs, store, session, artifact_id):
     return ProgramV1.model_validate_json(store.path(artifact["path"]).read_bytes())
 
 
+def current_validation(jobs, store, job, artifact_id):
+    from backend.app.workflows.release import latest_event, read_artifact
 
-async def validate_batch(jobs, store, job):
+    report = read_artifact(jobs, store, job.session_id, artifact_id, "simulation_batch")
+    program = load_program(jobs, store, job.session_id, report["program_id"])
+    with jobs.db.connect() as conn:
+        latest = latest_event(conn, job.session_id, "simulation.completed")
+        candidate = latest_event(conn, job.session_id, "candidate.ready")
+        active = jobs.session_row(conn, job.session_id)["active_revision"]
+    if (not latest or latest["artifact_id"] != artifact_id or not candidate
+            or candidate["revision_id"] != program.revision
+            or program.geometry_revision != active or active != job.source_revision):
+        raise ValueError("The simulation batch has been superseded")
+    return report, program
+
+
+def validation_basis(program, cases=None):
     from backend.app.workflows.release import cell_digest
 
+    return {
+        "cell_digest": cell_digest(program.cell_version),
+        "scenario_ids": [case.scenario_id for case in (cases if cases is not None else scenarios(program.cell_version))],
+    }
+
+
+async def validate_batch(jobs, store, job):
     program_id = job.payload["artifact_id"]
     program = load_program(jobs, store, job.session_id, program_id)
     if program.geometry_revision != job.source_revision:
         raise ValueError("Candidate geometry revision is stale")
+    cases = scenarios(program.cell_version)
+    basis = validation_basis(program, cases)
+    if "cell_digest" in job.payload and any(job.payload.get(key) != value for key, value in basis.items()):
+        raise ValueError("The scenarios or validation limits have changed")
     batch_id = uuid4().hex
     directory = store.attempt_dir(job.id, job.attempt)
     cancelled = Event()
     model = model_for(program.part_size_mm, cell_version=program.cell_version)
     mesh = approved_variant_mesh(jobs, store, job.session_id, program.geometry_revision)
-    cases = scenarios(program.cell_version)
-    scenario_ids = [case.scenario_id for case in cases]
+    scenario_ids = basis["scenario_ids"]
     files, rows = [], []
     try:
         jobs.stage(job, "run_validation")
@@ -82,11 +111,12 @@ async def validate_batch(jobs, store, job):
                       "reason": "Raise the carried part before turning and retract along the tool axis."}
     report = {
         "batch_id": batch_id, "program_revision": program.revision, "program_id": program_id,
-        "cell_version": program.cell_version, "cell_digest": cell_digest(program.cell_version),
+        "cell_version": program.cell_version, **basis,
         "transfer_height_mm": program.transfer_height_mm,
         "grip_profile": program.grip_profile,
+        "grip_settings": program.grip_settings.model_dump(mode="json") if program.grip_settings else None,
         "geometry_revision": program.geometry_revision,
-        "profile_id": program.profile_id, "scenario_ids": scenario_ids,
+        "profile_id": program.profile_id,
         "results": rows, "proposal": correction,
     }
     grip_correction = None
@@ -115,30 +145,21 @@ async def validate_batch(jobs, store, job):
 
 def apply_correction(jobs, store, job):
     action = SimulationCorrection.model_validate(job.payload)
-    artifact = jobs.artifact(job.session_id, action.artifact_id)
-    if artifact["kind"] != "simulation_batch":
-        raise ValueError("Expected a simulation batch")
-    old = json.loads(store.path(artifact["path"]).read_bytes())
-    program = load_program(jobs, store, job.session_id, old["program_id"])
+    old, program = current_validation(jobs, store, job, action.artifact_id)
     proposal = saved_batch_proposal(old) if program.scenario_input == "fixed-pickup" else old.get("proposal")
     revalidate = action.decision == "revalidate"
-    if program.geometry_revision != job.source_revision or (not revalidate and not proposal):
+    basis = None
+    if action.proposal_id:
+        from backend.app.workflows.adjust_grip import approved_proposal
+
+        if proposal or revalidate:
+            raise ValueError("The AI adjustment is no longer applicable")
+        proposal, basis = approved_proposal(jobs, job, action, old, program)
+    if not revalidate and not proposal:
         raise ValueError("There is no correction for this geometry and batch")
     if revalidate and program.cell_version == CURRENT_CELL_VERSION:
         raise ValueError("This candidate already uses the current cell")
     with jobs.db.connect() as conn:
-        latest = conn.execute(
-            """SELECT json_extract(payload_json,'$.value.artifact_id') FROM events
-               WHERE session_id=? AND json_extract(payload_json,'$.name')='simulation.completed'
-               ORDER BY seq DESC LIMIT 1""", (job.session_id,),
-        ).fetchone()
-        current = conn.execute(
-            """SELECT json_extract(payload_json,'$.value.revision_id') FROM events
-               WHERE session_id=? AND json_extract(payload_json,'$.name')='candidate.ready'
-               ORDER BY seq DESC LIMIT 1""", (job.session_id,),
-        ).fetchone()
-        if latest is None or latest[0] != artifact["id"] or current is None or current[0] != program.revision:
-            raise ValueError("The simulation batch has been superseded")
         calculations = conn.execute(
             "SELECT payload_json FROM evidence_outbox WHERE projection_key LIKE ?",
             (f"calculation:{job.session_id}:{program.revision}:%",),
@@ -148,6 +169,7 @@ def apply_correction(jobs, store, job):
         "batch_id": old["batch_id"], "decision": action.decision, "comment": action.comment,
         "transfer_height_mm": proposal.get("transfer_height_mm") if proposal and not revalidate else None,
         "grip_profile": proposal.get("grip_profile") if proposal and not revalidate else None,
+        **({"proposal_id": action.proposal_id, "origin": "ai"} if basis else {}),
     }}
     if action.decision == "comment" and not action.comment.strip():
         raise ValueError("Enter a correction comment")
@@ -156,6 +178,8 @@ def apply_correction(jobs, store, job):
     if revalidate:
         changes = {"cell_version": CURRENT_CELL_VERSION, "scenario_input": "fixed-pickup",
                    "gripper_control": "self-centering-contact"}
+    elif basis:
+        changes = {"grip_profile": "gradual", "grip_settings": proposal["settings"]}
     elif proposal.get("grip_profile"):
         if proposal != suggest_grip_correction(old):
             raise ValueError("The grip procedure has changed. Revalidate before applying it.")
@@ -190,7 +214,7 @@ def apply_correction(jobs, store, job):
         if revalidate or point in affected:
             calculation["correction"] = {
                 **decision["value"], **({"reason": "Recheck the fixed pickup and contact centering"} if revalidate else proposal),
-                "artifact_id": artifact["id"],
+                "artifact_id": action.artifact_id,
             }
         evidence.append((f"calculation:{job.session_id}:{revised.revision}:{point}", calculation))
     if file is None:
@@ -207,5 +231,6 @@ def apply_correction(jobs, store, job):
             "artifact_id": file.id, "revision_id": revised.revision,
             "geometry_revision": revised.geometry_revision,
             "points": [p.model_dump(mode="json") for p in revised.points],
+            **({"validation_basis": basis} if basis else {}),
         }},
     ))

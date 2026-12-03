@@ -1,10 +1,12 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import type { BaseEvent } from "@ag-ui/core";
 import { command, type SessionEvent } from "../api/session";
 import { scenarioLabel } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
-import { diagnosticSummary, proposalDescription, proposalSource, type Correction, type Result,
+import { diagnosticSummary, proposalDescription, proposalOrigin, type Correction, type Result,
   type SimulationProgress, type ValidationRun } from "./validation";
 import { ValidationOutcome } from "./ValidationOutcome";
+import { custom } from "../state/sessionReducer";
 
 const RobotPlayback = lazy(() => import("../viewer/RobotPlayback").then(({ RobotPlayback }) => ({ default: RobotPlayback })));
 
@@ -29,11 +31,12 @@ export function OriginalPlayback({ result, session, copy, locale }: {
 }
 
 export function ScenarioGrid({ run, session, copy, locale, progress, interruption, historical,
-  canCorrect, canRevalidate, decision, events, onRerun }: {
+  canCorrect, canRevalidate, decision, events, onRerun, gripAdviceJob }: {
   run?: ValidationRun; session: string; copy: Copy; locale: string; progress?: SimulationProgress;
   interruption?: string;
   historical: boolean; canCorrect: boolean; canRevalidate: boolean; decision?: Correction; events: SessionEvent[];
   onRerun: () => void;
+  gripAdviceJob?: BaseEvent;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const batch = run?.batch;
@@ -41,21 +44,50 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
   const ids = batch ? (batch.scenario_ids ?? LEGACY_IDS) : (progress?.scenario_ids ?? []);
   const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const detail = results.find((result) => result.scenario_id === selectedId);
+  const detailView = useRef<HTMLDivElement>(null);
   const measured = detail?.apertures_mm?.close ?? detail?.grasp?.width_mm;
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [submittedJob, setSubmittedJob] = useState<string>();
+  const [requestedAdvice, setRequestedAdvice] = useState(false);
   const jobFailed = !!submittedJob && events.some(({ event }) => event.type === "RUN_ERROR" &&
     (event.metadata as { jobId?: string } | undefined)?.jobId === submittedJob);
   const pending = busy || (!!submittedJob && !jobFailed);
+  const askingForAdvice = gripAdviceJob?.type === "RUN_STARTED" || !!(gripAdviceJob && custom(gripAdviceJob, "job.queued"))
+    || (requestedAdvice && !gripAdviceJob);
+  const failedAdviceId = gripAdviceJob?.type === "RUN_ERROR" && "code" in gripAdviceJob && gripAdviceJob.code === "failed"
+    ? (gripAdviceJob.metadata as { jobId?: string } | undefined)?.jobId : undefined;
+  const canAskForAdvice = canCorrect && !!batch?.agent_recommendation && !batch.proposal && !batch.gripAdvice;
   const passed = results.length ? results.filter((result) => result.status === "passed").length : progress?.passed ?? 0;
+  useLayoutEffect(() => {
+    detailView.current?.scrollIntoView({ block: "start" });
+  }, [selectedId]);
+  function inspectScenario(id: string) {
+    if (selectedId === id) detailView.current?.scrollIntoView({ block: "start" });
+    else setSelectedId(id);
+  }
+  async function askForAdvice() {
+    if (!batch) return;
+    setBusy(true);
+    setError(false);
+    try {
+      if (failedAdviceId) await command(session, "retry", { job_id: failedAdviceId }, batch.geometry_revision);
+      else await command(session, "propose_grip_adjustment", { artifact_id: batch.artifact_id }, batch.geometry_revision);
+      setRequestedAdvice(true);
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
   async function correct(choice: Correction["decision"]) {
     if (!batch) return;
     setBusy(true);
     setError(false);
     try {
-      const response = await command(session, "correct_simulation", { artifact_id: batch.artifact_id, decision: choice, comment },
+      const proposal = batch.proposal;
+      const response = await command(session, "correct_simulation", {
+        artifact_id: batch.artifact_id, decision: choice, comment,
+        ...(choice !== "revalidate" && proposal && "origin" in proposal ? { proposal_id: proposal.proposal_id } : {}),
+      },
         batch.geometry_revision);
       if (choice !== "comment") setSubmittedJob(response.job_id);
       if (choice === "accept" || choice === "revalidate") onRerun();
@@ -73,13 +105,37 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
     {canRevalidate && <div><button className="primary" disabled={pending} onClick={() => void correct("revalidate")}>
       {pending ? copy.working : copy.revalidateCell}
     </button></div>}
-    {batch && <ValidationOutcome batch={batch} copy={copy} locale={locale} showRecovery={!canRevalidate} />}
+    {batch && <ValidationOutcome batch={batch} copy={copy} locale={locale}
+      showRecovery={!canRevalidate} inspectScenario={inspectScenario} />}
+    {canAskForAdvice && <div>
+      {askingForAdvice ? <p role="status">{copy.waitingForGripAI}</p>
+        : gripAdviceJob && <p role="status">{copy.gripAIUnavailable}</p>}
+      {!askingForAdvice && (!gripAdviceJob || failedAdviceId) && <button type="button" className="primary"
+        disabled={busy} onClick={() => void askForAdvice()}>{failedAdviceId ? copy.retry : copy.askGripAI}</button>}
+    </div>}
+    {batch?.proposal && (canCorrect || "origin" in batch.proposal) && <section className="card rule-review grip-review">
+      <strong>{proposalOrigin(batch.proposal, copy)}</strong>
+      <p>{proposalDescription(batch.proposal, copy, locale)}</p>
+      {"origin" in batch.proposal && <details>
+        <summary>{copy.gripAIPurpose}</summary>
+        <p>{batch.proposal.reason.replace(/\b([mp])(\d+)\b/g, (_, sign, angle) => `${sign === "m" ? "−" : "+"}${angle}°`)}</p>
+      </details>}
+      {canCorrect && decision?.decision !== "reject" && <>
+        {"origin" in batch.proposal && <p>{copy.gripAIRecheck}</p>}
+        <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
+        <div className="actions">
+          <button className="primary" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>
+          <button onClick={() => void correct("reject")} disabled={pending}>{copy.reject}</button>
+          <button onClick={() => void correct("comment")} disabled={pending || !comment.trim()}>{copy.comment}</button>
+        </div>
+      </>}
+    </section>}
     {!batch && interruption && <p role="status">{interruption}</p>}
     {(batch || !interruption) && <div className="scenario-cards">
       {ids.map((id) => {
         const card = results.find((r) => r.scenario_id === id);
         return <button type="button" className="scenario-card" key={id} disabled={!card}
-          aria-pressed={detail?.scenario_id === id} onClick={() => card && setSelectedId(id)}>
+          aria-pressed={detail?.scenario_id === id} onClick={() => card && inspectScenario(id)}>
           <b>{scenarioLabel(id, copy)}</b>
           {card && <span className={`scenario-icon ${card.status}`}>
             {card.status === "passed" ? "✓" : card.status === "failed" ? "×" : "?"}
@@ -89,27 +145,16 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
         </button>;
       })}
     </div>}
-    {detail && <div>
+    {detail && <div ref={detailView}>
       <p><strong>{scenarioLabel(detail.scenario_id, copy)}</strong></p>
       {detail.diagnostic && <p>{diagnosticSummary(detail.diagnostic, copy, locale)}</p>}
       {measured != null && <p>{copy.graspWidth} · {format.format(measured)} mm</p>}
       {detail.centering && <p>{copy.residualRotation} · {format.format(detail.centering.residual_angle_deg)}°</p>}
       <Suspense fallback={<p>{copy.connect}</p>}>
-        <RobotPlayback key={detail.trajectory} session={session} artifactId={detail.trajectory} copy={copy}
-          initialTime={selectedId ? detail.diagnostic?.time : 0} showDiagnostic={false} />
+        <RobotPlayback key={detail.scenario_id} session={session} artifactId={detail.trajectory} copy={copy}
+          initialTime={detail.diagnostic?.time} showDiagnostic={false} />
       </Suspense>
     </div>}
-    {batch?.proposal && canCorrect && decision?.decision !== "reject" && <section className="card rule-review">
-      <strong>{copy.agentRecommendation} · {copy.proposedCorrection}</strong>
-      <p>{proposalDescription(batch.proposal, copy)}</p>
-      {proposalSource(batch.proposal, copy) && <small>{proposalSource(batch.proposal, copy)}</small>}
-      <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
-      <div className="actions">
-        <button className="primary" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>
-        <button onClick={() => void correct("reject")} disabled={pending}>{copy.reject}</button>
-        <button onClick={() => void correct("comment")} disabled={pending || !comment.trim()}>{copy.comment}</button>
-      </div>
-    </section>}
     {(error || jobFailed) && <span role="alert">{copy.actionError}</span>}
   </section>;
 }

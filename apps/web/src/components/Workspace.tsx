@@ -22,7 +22,8 @@ function latestJobEvent(events: SessionEvent[], operation: string, artifactId: s
   const id = (queued?.event.metadata as { jobId?: string } | undefined)?.jobId;
   return id ? [...events].reverse().find(({ event }) =>
     (event.metadata as { jobId?: string } | undefined)?.jobId === id &&
-    ["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type))?.event ?? queued?.event : undefined;
+    (["RUN_STARTED", "RUN_ERROR", "RUN_FINISHED"].includes(event.type) ||
+      custom(event, "job.cancel")?.state === "cancelled"))?.event ?? queued?.event : undefined;
 }
 
 export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, marked, onMark, evidence, closeEvidence,
@@ -215,6 +216,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
       </label>}
       <ScenarioGrid key={run?.batch.batch_id ?? program?.revision_id} copy={copy} locale={locale} session={session}
         run={run} progress={simulationProgress} interruption={interruptedValidation} historical={!!run && !isCurrentRun}
+        gripAdviceJob={run && latestJobEvent(events, "propose_grip_adjustment", run.batch.artifact_id)}
         canRevalidate={isCurrentRun && oldLayout} canCorrect={isCurrentRun && !oldLayout}
         onRerun={() => { setShowScenarios(true); inspectSimulation(); }}
         decision={run && validation.latestDecision.get(run.batch.batch_id)} events={events} />

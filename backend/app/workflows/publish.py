@@ -69,16 +69,22 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                          value["replay_artifact_id"], value["program_artifact_id"], value["program_digest"]),
                     )
                 if event.get("name") == "simulation.completed":
+                    from backend.app.agents.reglas.recovery import grip_adjustment_command_id
                     from backend.app.workflows.release import all_scenarios_passed
 
                     value = event["value"]
                     if all_scenarios_passed(value["scenario_ids"], value["results"]):
                         jobs.enqueue(conn, job.session_id, f"release:{value['artifact_id']}", "prepare_release",
                                      {"artifact_id": value["artifact_id"]}, job.source_revision)
+                    elif value.get("agent_recommendation"):
+                        artifact_id = value["artifact_id"]
+                        jobs.enqueue(conn, job.session_id, grip_adjustment_command_id(artifact_id),
+                                     "propose_grip_adjustment", {"artifact_id": artifact_id}, job.source_revision)
                 if event.get("name") == "candidate.ready":
                     value = event["value"]
                     jobs.enqueue(conn, job.session_id, f"simulate:{value['artifact_id']}", "validate_batch",
-                                 {"artifact_id": value["artifact_id"]}, job.source_revision)
+                                 {"artifact_id": value["artifact_id"], **value.get("validation_basis", {})},
+                                 job.source_revision)
                 if event.get("name") in {"rules.reviewed", "rules.corrected"}:
                     artifact_id = event["value"]["artifact_id"]
                     jobs.enqueue(conn, job.session_id, f"compile:{artifact_id}", "compile_candidate",

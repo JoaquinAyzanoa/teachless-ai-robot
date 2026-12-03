@@ -33,6 +33,10 @@ def saved_batch_proposal(batch: dict) -> dict | None:
     return proposal
 
 
+def grip_adjustment_command_id(artifact_id: str) -> str:
+    return f"ai-grip:{artifact_id}"
+
+
 def recommend_grip_review(batch: dict) -> dict | None:
     if batch.get("proposal") or batch.get("grip_profile") != "gradual":
         return None

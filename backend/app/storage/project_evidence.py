@@ -72,6 +72,8 @@ def calculation(key, data):
                           if correction.get("decision") == "revalidate" else "Transfer correction approved"),
                 "reason": correction.get("reason"),
                 "value_mm": correction.get("grip_depth_mm" if grip else "transfer_height_mm"), "revision": revision,
+                **({"origin": "ai", "proposal_id": correction["proposal_id"], **correction["settings"]}
+                   if correction.get("origin") == "ai" else {}),
             }),
             (batch_key, "SimulationBatch", {
                 "label": correction["batch_id"], "artifact_id": correction.get("artifact_id"),

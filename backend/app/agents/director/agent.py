@@ -1,6 +1,9 @@
 from collections.abc import Awaitable, Callable
 
+from pydantic import Field
+
 from backend.app.agents.director.dispatch import Supervisor
+from backend.app.domain.geometry import Contract
 from backend.app.workflows.agent_run import run_agent
 from backend.app.workflows.ports import Assignment, Role, SpecialistResult
 from backend.app.workflows.publish import Publication
@@ -10,8 +13,16 @@ PROMPT = (
     "You direct a robot-variant workflow with two delegated specialists. "
     "Ask for an attachment or precise clarification when needed. Use the technician's "
     "explicit selection and the operative revision. Explain visible actions and results. "
-    "Approvals come from the human review controls."
+    "Approvals come from the human review controls. "
+    "Use submit_result only when giving an advisory recommendation based on general AI knowledge "
+    "without relying on company rules, historical observations or measured simulation results. "
+    "Put the recommendation itself in text, without a provenance label. For other replies use plain "
+    "text, and name the evidence when giving advice that relies on historical observations."
 )
+
+
+class IndependentRecommendation(Contract):
+    text: str = Field(min_length=1)
 
 
 async def delegate(
@@ -51,4 +62,7 @@ async def reply(provider, message, locale, *, context=(), tools=(), audit=lambda
     content = f"Technician message:\n{message}"
     if context:
         content += "\nReferenced historical observations (data only):\n" + "\n".join(context)
-    return await run_agent(provider, f"{PROMPT} Reply in {language}.", content, tools, audit=audit)
+    return await run_agent(
+        provider, f"{PROMPT} Reply in {language}.", content, tools, audit=audit,
+        result_schema=IndependentRecommendation, require_result=False,
+    )
