@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("the browser opens directly in the workspace with the default selection", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByRole("heading", { name: "Robot Variants" })).toBeVisible();
   await expect(page.getByRole("img", { name: "AI Impact Network" })).toBeVisible();
   await expect(page.getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
@@ -14,7 +14,7 @@ test("the browser opens directly in the workspace with the default selection", a
 
 test("the mobile workbench keeps the draft between views and opens the same attachment picker", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/demo");
   const views = page.getByRole("navigation", { name: "Workbench views" });
   const composer = page.getByRole("textbox", { name: "Describe the part change…" });
   await composer.fill("Move the pocket.");
@@ -36,7 +36,7 @@ test("the mobile workbench keeps the draft between views and opens the same atta
 
 test("a missing saved session opens a new workspace automatically", async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem("teachless-session", "missing-session"));
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByRole("region", { name: "Workspace" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Sequence" })).toHaveValue("load-a");
   expect(await page.evaluate(() => sessionStorage.getItem("teachless-session"))).toMatch(/^[a-f0-9]{32}$/);

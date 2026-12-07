@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("play the prepared reference, pause, and orbit without advancing time", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
   const draft = page.getByRole("textbox", { name: "Describe the part change…" });
   await draft.fill("Inspect the original STEP.");
@@ -60,7 +60,7 @@ test("an earlier reference batch opens as one playback without asking for grasp 
   });
   let commands = 0;
   await page.route("**/commands", (route) => { commands++; return route.abort(); });
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByRole("button", { name: "Play original simulation" }).click();
   const panel = page.getByRole("region", { name: "Original simulation" });
   await expect(panel.getByText("Jaw opening · 40 mm")).toBeVisible();

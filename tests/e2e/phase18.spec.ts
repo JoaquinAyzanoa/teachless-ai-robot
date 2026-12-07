@@ -32,7 +32,7 @@ test("the approved review exposes the JSON and the localized evidence separately
     headers: { "Content-Disposition": 'attachment; filename="robot-program.json"' },
   }));
 
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByRole("link", { name: "Download program JSON" })).toHaveCount(0);
   await page.getByRole("button", { name: "Approve program" }).click();
   await expect.poll(() => decision).toBe(true);

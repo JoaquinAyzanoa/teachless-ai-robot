@@ -48,7 +48,7 @@ test("the latest draft stays editable across reloads and only the final revision
     return route.fulfill({ status: 202, json: {} });
   });
 
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   const workspace = page.getByRole("region", { name: "Workspace" });
   const question = chat.getByRole("region", { name: "Have you finished editing the drawing?" });
@@ -93,7 +93,7 @@ test("the rules handoff names the recipient in the collapsed activity and in its
       events: events.map((event, index) => ({ seq: index + 1, event })) } });
   });
   await page.route(/\/events\?/, (route) => route.fulfill({ status: 204 }));
-  await page.goto("/");
+  await page.goto("/demo");
   const activity = page.locator("[data-job-id=rules-job]");
   const disclosure = activity.getByRole("button", { name: /Aktivität/ });
   await expect(disclosure).toHaveAttribute("aria-expanded", "false");

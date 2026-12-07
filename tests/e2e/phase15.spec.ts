@@ -20,7 +20,7 @@ test("a point opens its versioned evidence graph", async ({ page }) => {
     ],
     edges: [{ id: "link", source: "p1", target: "calc", label: "DERIVED_FROM" }],
   }}));
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByRole("button", { name: "Grasp point", exact: true }).click();
   const panel = page.getByRole("region", { name: "Point evidence" });
   await expect(panel).toBeVisible();
@@ -56,7 +56,7 @@ test("an incompatible grasp exposes the required opening and the evidence withou
     ],
     edges: [{ id: "link", source: "point", target: "check", label: "CHECKED_BY" }],
   }}));
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   await expect(chat.getByText("Program blocked by cell limits")).toBeVisible();
   await expect(chat.getByText(/Required opening 115 mm · Supported opening 4–85 mm/)).toBeVisible();

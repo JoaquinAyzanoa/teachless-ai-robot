@@ -29,7 +29,7 @@ test("one card focuses two different regions and submits both measurements", asy
     submitted = route.request().postDataJSON();
     await route.fulfill({ status: 202, json: { job_id: "answer-test" } });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByText("Could you confirm these measurements?", { exact: false })).toBeVisible();
   const reply = page.getByRole("textbox", { name: "Reply with a measurement and its reference edge…" });
   await reply.fill("The wall is 20 mm.");
@@ -111,7 +111,7 @@ test("the Director asks about the blocked measurement and the verified drawing o
   await page.route("**/artifacts/drawing-map", (route) => route.fulfill({ json: {
     width: 100, height: 50, revision_id: "r1", dimensions: [],
   } }));
-  await page.goto("/");
+  await page.goto("/demo");
   const activity = page.locator("[data-job-id=sketch-cad]");
   const workspace = page.getByRole("region", { name: "Workspace" });
   await expect(activity.locator(".trace-status")).toHaveText("Needs adjustment");

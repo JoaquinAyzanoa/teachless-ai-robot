@@ -141,8 +141,9 @@ export function App() {
     <header className="top">
       <div className="wrap hdr app-header">
         <div className="product-brand">
-          <span className="logo"><img src="/brand/logo-hell.png" width="1000" height="234" alt="AI Impact Network" /></span>
+          <a className="logo" href="/"><img src="/brand/logo-hell.png" width="1000" height="234" alt="AI Impact Network" /></a>
           <h1>{copy.title}</h1>
+          <a className="btn sm" href="/">{copy.overview}</a>
         </div>
         {context && selection && <div className="selection">
           <label>{copy.arm}

@@ -24,7 +24,7 @@ test("opens the original drawing automatically and keeps its dimensions independ
       hit_box: [20, 20 * n, 32, 12], reference_options: ["axis"],
     })),
   }}));
-  await page.goto("/");
+  await page.goto("/demo");
   const first = page.getByRole("button", { name: "Hole 1 8 mm" });
   const second = page.getByRole("button", { name: "Hole 2 8 mm" });
   await expect(first).toBeVisible();
@@ -90,7 +90,7 @@ test("the conversation follows live tools, then exposes their history and review
     submitted = route.request().postDataJSON();
     return route.fulfill({ status: 202, json: {} });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   const activity = chat.locator("[data-job-id=cad-job]");
   await expect(activity).toHaveCount(1);

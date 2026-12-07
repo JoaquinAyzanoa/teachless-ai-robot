@@ -29,7 +29,7 @@ test("failures show an X and the correction targets the current batch", async ({
   await page.route("**/artifacts/a", (route) => route.fulfill({ json: {
     geometry: [], frames: [], status: "passed",
   } }));
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByRole("button", { name: "Scenario validation", exact: true }).click();
   const grid = page.getByRole("region", { name: "Scenario validation" });
   await expect(grid.getByText("Scenario validation · 1/8")).toBeVisible();
@@ -73,7 +73,7 @@ test("the conversation reconstructs each validation and decision, and opens an e
     action = route.request().postDataJSON();
     return route.fulfill({ status: 202, json: { job_id: "rerun" } });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   await expect(chat.getByRole("article", { name: /^Validation run/ })).toHaveCount(4);
   await expect(chat.getByText("Validation run 1 · Correction accepted · 250 mm")).toBeVisible();
@@ -122,7 +122,7 @@ test("the conversation and workspace show the origin of a grip correction", asyn
     action = route.request().postDataJSON();
     return route.fulfill({ status: 202, json: { job_id: "rerun" } });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   await expect(chat.getByText(/Company rules · Lower the jaws by 4 mm/)).toBeVisible();
   await expect(chat.getByText("Company rules", { exact: true })).toBeVisible();
@@ -205,7 +205,7 @@ test("the final validation explains measured failures, uncertain results and a s
       { t: 5, step: "close", positions: [], quaternions: [] },
     ],
   } }));
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   await expect(chat.getByText("Validation completed. Program blocked.")).toBeVisible();
   await expect(chat.getByText(/2 scenarios · Lower to grasp .*Largest measured overlap 1\.51 mm \(limit 1 mm\)/)).toBeVisible();

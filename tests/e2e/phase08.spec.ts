@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 test("the imported STEP renders on a rotatable canvas", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
   const canvas = page.locator("canvas[aria-label='3D part']");
   await expect(canvas).toBeVisible({ timeout: 15_000 });
@@ -31,7 +31,7 @@ test("the imported STEP renders on a rotatable canvas", async ({ page }) => {
 });
 
 test("drop a STEP anywhere in the conversation while keeping the compose draft", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
   const chat = page.getByRole("region", { name: "Conversation" });
   const draft = chat.getByRole("textbox", { name: "Describe the part change…" });
   await draft.fill("Keep the original hole diameter");

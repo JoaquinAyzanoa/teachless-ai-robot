@@ -25,7 +25,7 @@ test("mark the left dimension on a zoomed drawing and submit that exact ID", asy
     sent = route.request().postDataJSON();
     return route.fulfill({ status: 202, json: { job_id: "edit" } });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByRole("button", { name: "Show drawing" }).click();
   await page.getByRole("button", { name: "+", exact: true }).click();
   const left = page.getByRole("button", { name: "Hole 1 8 mm" });
@@ -90,7 +90,7 @@ test("the outline selects its length across approval and an unmapped mark cannot
     if (command.kind === "review") releaseApproval();
     return route.fulfill({ status: 202, json: { job_id: "test" } });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   const drawing = page.getByRole("img", { name: "Dimensioned drawing" });
   await expect(drawing.getByRole("button", { name: "Length 78 mm" })).toBeVisible();
   const entry = page.getByRole("textbox", { name: "Describe the part change…" });
@@ -152,7 +152,7 @@ test("the pending variant opens its own 3D mesh", async ({ page }) => {
     bounds_mm: [[0, 0, 0], [120, 10, 0]], vertices: [0, 0, 0, 120, 0, 0, 0, 10, 0],
     indices: [0, 1, 2], faces: [{ face_id: "face-0", start: 0, count: 1 }],
   } }));
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByRole("button", { name: "Show variant solid" }).click();
   await expect(page.getByText("Variant", { exact: true })).toBeVisible();
   await expect(page.getByText("variant-r2")).toHaveCount(0);
@@ -192,7 +192,7 @@ test("a rejected depth edit explains the limit and a valid edit shows the depend
   await page.route("**/artifacts/new-map", (route) => route.fulfill({ json: {
     width: 300, height: 180, revision_id: "r2", sheet_version: 2, dimensions: [],
   } }));
-  await page.goto("/");
+  await page.goto("/demo");
   const failed = page.locator("[data-job-id=invalid-pocket]");
   await expect(failed.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "false");
   await expect(failed).toContainText("The pocket and its floor each need a positive thickness within the total part height of 16 mm.");
@@ -231,7 +231,7 @@ test("the highlighter binds the left pocket wall and submits the editable map on
     submitted = route.request().postDataJSON();
     return route.fulfill({ status: 202, json: { job_id: "test" } });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   const drawing = page.getByRole("img", { name: "Dimensioned drawing" });
   const width = drawing.getByRole("button", { name: "Pocket 1 width 10 mm" });
   await expect(width).toBeVisible();

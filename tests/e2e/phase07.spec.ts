@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("switch arm and sequence in the workspace while keeping the attachment and job history", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByText("What would you like to do today?")).toBeVisible();
   await page.getByLabel("Attach STEP or photo").setInputFiles("fixtures/parts/housing/housing.step");
   await expect(page.getByRole("region", { name: "Conversation" })).toContainText("housing.step");
