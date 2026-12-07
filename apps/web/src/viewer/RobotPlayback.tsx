@@ -5,6 +5,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { artifactUrl } from "../api/session";
+import { brandColor } from "../brand/color";
 import { movementLabel, simulationReason } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 
@@ -68,21 +69,21 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0, show
     renderer.domElement.setAttribute("aria-label", copy.simulation);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     const scene = new Scene();
-    scene.background = new Color("#f3f7fc");
+    scene.background = new Color(brandColor("--soft"));
     const camera = new PerspectiveCamera(38, 1, .01, 20);
     camera.up.set(0, 0, 1);
     camera.position.set(.66, -1.76, 1.42);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(.34, 0, .28);
     controls.update();
-    const light = new DirectionalLight(0xffffff, 3);
+    const light = new DirectionalLight(brandColor("--bg"), 3);
     light.position.set(0, -2, 4);
-    scene.add(light, new AmbientLight(0xffffff, 1.35));
+    scene.add(light, new AmbientLight(brandColor("--bg"), 1.35));
     const meshes = data.geometry.map((item) => {
       const mesh = makeMesh(item);
       if ((item.id != null && data.diagnostic?.geom_ids?.includes(item.id))
         || (item.body_id && data.diagnostic?.body_ids?.includes(item.body_id))) {
-        mesh.material.emissive.set("#f05b62");
+        mesh.material.emissive.set(brandColor("--bad"));
         mesh.material.emissiveIntensity = .55;
       }
       return mesh;
@@ -155,7 +156,7 @@ export function RobotPlayback({ session, artifactId, copy, initialTime = 0, show
     {error && <p role="alert">{copy.viewerError}</p>}
     {showDiagnostic && data?.diagnostic && <p role="alert">{simulationReason(data.diagnostic.reason, copy)}</p>}
     <div className="actions">
-      <button disabled={!duration} onClick={() => {
+      <button className="btn" disabled={!duration} onClick={() => {
         if (current.current >= duration) seek(0);
         setPlaying(!playing);
       }}>{playing ? copy.pause : copy.play}</button>

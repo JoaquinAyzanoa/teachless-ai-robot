@@ -1,0 +1,69 @@
+/* Interactive subset of the shared skill-ui components for the workbench. */
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--soft); color: var(--fg); font: 15px/1.6 var(--body); }
+h1, h2, h3, h4 {
+  margin: 0; color: var(--navy); font-family: var(--display);
+  letter-spacing: -.02em; line-height: 1.1;
+}
+a { color: var(--cyan); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+.wrap { max-width: 1180px; margin-inline: auto; padding-inline: var(--gut) var(--gutr); width: 100%; }
+.top { background: var(--bg); border-bottom: 1px solid var(--line); }
+.hdr { display: flex; align-items: center; gap: 20px; min-height: 72px; }
+.logo { display: block; flex: none; line-height: 0; }
+.logo img { height: 42px; width: auto; max-width: none; display: block; object-fit: contain; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border: 1px solid var(--line2); background: var(--bg); color: var(--fg);
+  border-radius: 999px; padding: 10px 18px; font-size: 14px; font-weight: 600;
+  line-height: 1.4; cursor: pointer; text-decoration: none;
+  transition: border-color .2s, background-color .2s, box-shadow .2s;
+}
+.btn:hover { border-color: var(--cyan); }
+.btn.navy { background: var(--navy); border-color: var(--navy); color: var(--on-acc); }
+.btn.navy:hover { background: var(--fg); border-color: var(--fg); }
+.btn.sm { padding: 6px 12px; font-size: 13px; }
+:where(button, select):disabled { opacity: .48; cursor: default; }
+
+.lang { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 2px; }
+.lang button {
+  border: 0; border-radius: 999px; background: transparent; padding: 4px 10px;
+  color: var(--fg2); cursor: pointer; font-size: 12px; font-weight: 700;
+}
+.lang button[aria-pressed=true] { color: var(--navy); background: var(--raise); }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 2px 8px;
+  border: 1px solid var(--line2); font-size: 12px; font-weight: 600; color: var(--fg2);
+}
+.pill.dot::before { content: ""; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: currentColor; }
+.p-ok { color: var(--ink); border-color: var(--ok); background: var(--ok); }
+.p-warn { color: var(--ink); border-color: var(--warn); background: var(--warn); }
+.p-bad { color: var(--ink); border-color: var(--bad); background: var(--bad); }
+.p-cyan { color: var(--navy); border-color: var(--line2); background: var(--raise); }
+
+.platform {
+  position: relative; border: 1px solid var(--line); border-radius: 24px;
+  background: var(--card); box-shadow: var(--shadow);
+}
+.panel { border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+.feat {
+  border: 1px solid var(--line); background: var(--card); border-radius: 14px;
+  padding: 22px; transition: border-color .2s, box-shadow .2s;
+}
+.feat:hover:enabled { border-color: var(--cyan); box-shadow: var(--shadow); }
+.empty { border: 1px dashed var(--line2); border-radius: 14px; color: var(--fg2); text-align: center; }
+
+.inp, :where(select, textarea, input[type=number]) {
+  min-width: 0; background: var(--bg); border: 1px solid var(--line2); border-radius: 12px; padding: 8px 11px;
+}
+.inp { width: 100%; }
+
+@media (max-width: 900px) { .logo img { height: 36px; } }
+@media (max-width: 400px) { .logo img { height: 30px; } }
+@media (prefers-reduced-motion: reduce) { .btn, .feat { transition: none; } }

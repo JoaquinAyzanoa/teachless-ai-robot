@@ -1,5 +1,6 @@
 import type { CustomEvent } from "@ag-ui/core";
 import type { Attachment, SessionEvent, Snapshot } from "../api/session";
+import type { VariantDrawing } from "../drawing/DrawingView";
 
 export type State = { snapshot: Snapshot | null; events: SessionEvent[]; lastSeq: number };
 export const initialState: State = { snapshot: null, events: [], lastSeq: 0 };
@@ -31,6 +32,19 @@ export function previouslyApprovedDrawings(events: SessionEvent[]) {
     const review = custom(event, "review.decided");
     return review?.decision === "accept" ? [review.revision_id as string] : [];
   }));
+}
+
+export function currentVariant(events: SessionEvent[], sourceId: string | undefined, revision: string | null) {
+  const uploadIndex = events.findIndex(({ event }) => sourceId &&
+    custom(event, "artifact.uploaded")?.artifact_id === sourceId);
+  const sourceEvents = events.slice(uploadIndex + 1);
+  const rejected = new Set(sourceEvents.flatMap(({ event }) => {
+    const review = custom(event, "review.decided");
+    return review?.decision === "reject" ? [review.revision_id as string] : [];
+  }));
+  return sourceEvents.reverse().map(({ event }) => custom(event, "variant.ready") as VariantDrawing | null)
+    .find((variant) => variant && !rejected.has(variant.revision_id) &&
+      (variant.revision_id === revision || (variant.base_revision ?? variant.parent_revision) === revision)) ?? undefined;
 }
 
 export function unattendedDrawings(events: SessionEvent[]) {

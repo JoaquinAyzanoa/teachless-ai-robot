@@ -143,7 +143,7 @@ test("the pending variant opens its own 3D mesh", async ({ page }) => {
       }}},
       { seq: 2, event: { type: "CUSTOM", name: "variant.ready", value: {
         parent_revision: "approved-r1", revision_id: "variant-r2", mesh_id: "variant-mesh",
-        drawing_id: "variant-drawing", mapping_id: "variant-map", before_mm: 100, after_mm: 120,
+        drawing_id: "variant-drawing", mapping_id: "variant-map", label: "Length", before_mm: 100, after_mm: 120,
       }}},
     ] } });
   });
@@ -202,7 +202,6 @@ test("a rejected depth edit explains the limit and a valid edit shows the depend
   await expect(earlier.locator("xpath=following-sibling::article[1]")).toHaveAttribute("aria-label", "CAD Agent");
   await expect(earlier.locator("xpath=following-sibling::article[1]")).toContainText(question);
   const workspace = page.getByRole("region", { name: "Workspace" });
-  await workspace.getByRole("button", { name: "Show drawing", exact: true }).click();
   await expect(workspace.getByText("Pocket 1 depth · 6 → 9 mm")).toBeVisible();
   await expect(workspace.getByText("Pocket floor thickness · 10 → 7 mm")).toBeVisible();
 });

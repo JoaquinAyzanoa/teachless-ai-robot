@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from backend.app.storage.artifacts import Artifact
-from backend.app.storage.jobs import INDEPENDENT_JOBS, Job, Jobs, encode
+from backend.app.storage.jobs import Job, Jobs, encode
 
 
 @dataclass(frozen=True)
@@ -22,10 +22,15 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             return row["state"]
         if row["cancel_requested"]:
             state = "cancelled"
-        elif job.operation not in INDEPENDENT_JOBS and session["active_revision"] != job.source_revision:
+        elif not jobs.source_is_current(conn, job.session_id, job.operation, job.source_revision,
+                                        job.payload, session["active_revision"]):
             state = "superseded"
         elif (job.operation in {"chat", "prepare_step_simulation"} and job.payload.get("artifact_id")
               and jobs.latest_upload(conn, job.session_id) != job.payload["artifact_id"]):
+            state = "superseded"
+        elif job.operation == "clarify_sketch" and jobs.latest_sketch(
+            conn, job.session_id, jobs.latest_upload(conn, job.session_id),
+        ) != job.payload["artifact_id"]:
             state = "superseded"
         elif result is None:
             state = "failed"
@@ -34,6 +39,8 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
             for artifact in result.artifacts:
                 jobs.insert_artifact(conn, job.session_id, artifact)
             for event in result.events:
+                if event.get("name") == "variant.ready":
+                    event = {**event, "value": {**event["value"], "base_revision": session["active_revision"]}}
                 seq = jobs.event(conn, job.session_id, event, job.id, job.attempt)
                 if event.get("name") == "rules.training_evaluated":
                     from backend.app.storage.agent_memory import remember_event
@@ -58,6 +65,11 @@ def publish(jobs: Jobs, job: Job, result: Publication | None, *, error="") -> st
                         summary = f'{value["label"]}: {value["before_mm"]} → {value["after_mm"]} mm.'
                     remember_event(conn, session, seq, role="cad", kind="measurement",
                                    subject_id=value["source_id"], summary=summary, revision=revision)
+                    if event["name"] == "cad.reconstructed" and value.get("passed") is False:
+                        sketch_id = jobs.latest_sketch(conn, job.session_id, jobs.latest_upload(conn, job.session_id))
+                        if sketch_id and sketch_id == value["source_id"]:
+                            jobs.enqueue(conn, job.session_id, f"clarify:{sketch_id}", "clarify_sketch",
+                                         {"artifact_id": sketch_id}, job.source_revision)
                 if event.get("name") == "release.ready":
                     value = event["value"]
                     conn.execute(

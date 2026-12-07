@@ -41,17 +41,17 @@ export function ReleasePanel({ release, decision, copy, session, locale }: {
   return <section className="card release" aria-label={copy.finalReview}>
     <strong>{copy.finalReview}</strong>
     <p>{copy.scenarios} · 8/8</p>
-    <button onClick={() => void view()} aria-expanded={program !== null}>{copy.showProgram}</button>
+    <button className="btn" onClick={() => void view()} aria-expanded={program !== null}>{copy.showProgram}</button>
     {program && <pre>{program}</pre>}
     {decision === "accept" ? <div className="actions">
-      <a className="download primary" href={`${base}/program`}>{copy.downloadProgram}</a>
-      <a className="download" href={`${base}/report?locale=${locale}`}>{copy.downloadReport}</a>
+      <a className="btn navy" href={`${base}/program`}>{copy.downloadProgram}</a>
+      <a className="btn" href={`${base}/report?locale=${locale}`}>{copy.downloadReport}</a>
     </div> : decision === "reject" ? <p>{copy.reject}</p> : <>
       <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
       <div className="actions">
-        <button className="primary" disabled={busy} onClick={() => void submit("accept")}>{copy.approveProgram}</button>
-        <button disabled={busy} onClick={() => void submit("reject")}>{copy.reject}</button>
-        <button disabled={busy || !comment.trim()} onClick={() => void submit("comment")}>{copy.comment}</button>
+        <button className="btn navy" disabled={busy} onClick={() => void submit("accept")}>{copy.approveProgram}</button>
+        <button className="btn" disabled={busy} onClick={() => void submit("reject")}>{copy.reject}</button>
+        <button className="btn" disabled={busy || !comment.trim()} onClick={() => void submit("comment")}>{copy.comment}</button>
       </div>
     </>}
     {error && <span role="alert">{copy.actionError}</span>}

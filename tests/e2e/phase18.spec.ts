@@ -40,6 +40,6 @@ test("the approved review exposes the JSON and the localized evidence separately
   const link = page.getByRole("link", { name: "Download program JSON" });
   const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
   expect(download.suggestedFilename()).toBe("robot-program.json");
-  await page.getByLabel("Language").selectOption("de");
+  await page.getByRole("button", { name: "Deutsch" }).click();
   await expect(page.getByRole("link", { name: "Nachweisbericht herunterladen" })).toHaveAttribute("href", /locale=de$/);
 });

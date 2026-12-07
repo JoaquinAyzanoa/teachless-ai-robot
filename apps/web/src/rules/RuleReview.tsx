@@ -51,7 +51,7 @@ export function RuleReview({ proposal, copy, session, reviewed }: {
           </p>)}
         </details>
         <div className="actions">
-          {(["accept", "reject"] as const).map((value) => <button key={value} type="button" disabled={busy}
+          {(["accept", "reject"] as const).map((value) => <button className="btn" key={value} type="button" disabled={busy}
             aria-pressed={decisions[key] === value} onClick={() => {
               setDecisions({ ...decisions, [key]: value });
               requestId.current = crypto.randomUUID();
@@ -63,7 +63,7 @@ export function RuleReview({ proposal, copy, session, reviewed }: {
         }} /></label>
       </div>;
     })}
-    {!reviewed && <button className="primary" type="button"
+    {!reviewed && <button className="btn navy" type="button"
       disabled={busy || proposal.entries.some(({ rule }) => !decisions[rule.rule_id])}
       onClick={() => void submit()}>{copy.submitRules}</button>}
     {error && <span role="alert">{copy.actionError}</span>}

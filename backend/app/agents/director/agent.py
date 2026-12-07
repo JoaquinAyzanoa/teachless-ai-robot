@@ -27,9 +27,9 @@ class IndependentRecommendation(Contract):
 
 async def delegate(
     supervisor: Supervisor, role: Role, assignment: Assignment,
-    specialists, approved_revision: str | None,
+    specialists, authorized_revision: str | None,
 ) -> SpecialistResult:
-    validate_assignment(role, assignment, approved_revision)
+    validate_assignment(role, assignment, authorized_revision)
     return await supervisor.run(role, assignment, specialists)
 
 
@@ -45,12 +45,12 @@ class WorkflowSpecialist:
         )
 
 
-async def finish_specialist(role, job, approved_revision, handle) -> Publication:
+async def finish_specialist(role, job, authorized_revision, handle) -> Publication:
     artifact_id = job.payload.get("artifact_id")
     assignment = Assignment(job.id, job.source_revision or "", (artifact_id,) if artifact_id else (),
                             job.operation)
     result = await delegate(
-        Supervisor(), role, assignment, {role: WorkflowSpecialist(handle)}, approved_revision,
+        Supervisor(), role, assignment, {role: WorkflowSpecialist(handle)}, authorized_revision,
     )
     if result.publication is None:
         raise ValueError(result.diagnostic or result.status)

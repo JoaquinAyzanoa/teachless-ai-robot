@@ -74,6 +74,10 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
         from backend.app.tools.sketch import complete_fields
 
         return complete_fields(jobs, store, job)
+    if job.operation == "clarify_sketch":
+        from backend.app.workflows.clarify_sketch import clarify_sketch
+
+        return clarify_sketch(jobs, store, job, job.payload["artifact_id"]) or Publication()
     if job.operation == "redraw_sheet":
         from backend.app.tools.drawing import redraw_sheet
 
@@ -88,7 +92,8 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
     if job.operation in {"discover_rules", "edit_parameter", "build_original", "chat"}:
         with jobs.db.connect() as conn:
             session = jobs.session_row(conn, job.session_id)
-            if session["active_revision"] != job.source_revision:
+            if not jobs.source_is_current(conn, job.session_id, job.operation, job.source_revision,
+                                          job.payload, session["active_revision"]):
                 return Publication()
             if job.operation == "discover_rules" and not jobs.rules_authorized(conn, job):
                 return Publication(detail="Waiting for the technician to finish editing")
@@ -136,7 +141,7 @@ async def run_job(jobs: Jobs, store: ArtifactStore, job: Job, provider=None, mem
 
             handoff("cad")
             return await finish_specialist(
-                "cad", job, revision, lambda: edit(jobs, store, job, provider, load_context=cad_context),
+                "cad", job, job.source_revision, lambda: edit(jobs, store, job, provider, load_context=cad_context),
             )
         artifact_id = job.payload.get("artifact_id")
         if artifact_id:

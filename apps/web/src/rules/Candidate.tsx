@@ -19,7 +19,7 @@ export function CandidateView({ copy, candidate, select }: {
       {candidate.points.map((point, index) => {
         const label = pointLabel(point.point_id, copy, index);
         return <li key={point.point_id}>
-          {select ? <button onClick={() => select(point)}>{label}</button> : <b>{label}</b>}
+          {select ? <button className="btn" onClick={() => select(point)}>{label}</button> : <b>{label}</b>}
           {" "}<span>{frameLabel(point.frame_id, copy)} · {point.xyz_mm.map((v) => Number(v.toFixed(2))).join(", ")} mm</span>
         </li>;
       })}
@@ -66,7 +66,7 @@ export function PendingRules({ value, session, copy, inspect }: {
         {[...grouped].map(([label, scenarios]) => <div key={label}>
           <strong>{label}</strong><p>{scenarios.join(" / ")}</p>
         </div>)}
-        {evidenceRevision && <div><button onClick={() => inspect(evidenceRevision, point.point_id)}>
+        {evidenceRevision && <div><button className="btn" onClick={() => inspect(evidenceRevision, point.point_id)}>
           {copy.capacityEvidence} · {pointLabel(point.point_id, copy, index)}
         </button></div>}
       </div>;
@@ -79,7 +79,7 @@ export function PendingRules({ value, session, copy, inspect }: {
       <label>{copy.newValue}<input type="number" step="any" value={amount} required
         onChange={(event) => setAmount(event.target.value)} /></label>
       <label>{copy.observation}<textarea value={reason} required onChange={(event) => setReason(event.target.value)} /></label>
-      <button type="submit" className="primary" disabled={working || !reason.trim()}>{copy.saveRule}</button>
+      <button type="submit" className="btn navy" disabled={working || !reason.trim()}>{copy.saveRule}</button>
     </form>}
     {error && <span role="alert">{copy.actionError}</span>}
   </section>;

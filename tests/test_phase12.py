@@ -9,6 +9,7 @@ from backend.app.infra.settings import ROOT
 from backend.app.storage.artifacts import ArtifactStore
 from backend.app.storage.db import Database
 from backend.app.storage.jobs import Jobs
+from backend.app.worker import run_job
 from backend.app.workflows.edit_selection import Intent, affect_target, edit, numeric_intent, pocket_change, verify_variant
 from backend.app.workflows.publish import Publication, publish
 from backend.app.agents.cad.reconstruct import build_model, measure
@@ -119,7 +120,7 @@ def build(parameters):
                 "mapping_id": mapping.id, "dimension_id": field, "message": str(value),
             }, revision)
             job = jobs.claim()
-            result = await edit(jobs, store, job, provider=None)
+            result = await run_job(jobs, store, job, provider=object())
             mapping = next(item for item in result.artifacts if item.kind == "drawing_map")
             layout = json.loads(store.path(mapping.path).read_text())
             dims = {d["dimension_id"]: d for d in layout["dimensions"]}
@@ -135,7 +136,19 @@ def build(parameters):
             assert [b["axis_origin"][0] for b in bores] == pytest.approx((32, 68))
             assert [b["axis_origin"][1] for b in bores] == pytest.approx((20, 20))
             assert [b["diameter_mm"] for b in bores] == pytest.approx((8, 8))
-            revision = approve(result, job, "variant_drawing")
+            assert publish(jobs, job, result) == "completed"
+            variant = next(item["payload"]["value"] for item in reversed(jobs.events(session))
+                           if item["payload"].get("name") == "variant.ready")
+            assert variant["parent_revision"] == revision
+            assert variant["base_revision"] == "r1"
+            revision = variant["revision_id"]
+            assert jobs.claim() is None
+            with jobs.db.connect() as conn:
+                assert jobs.session_row(conn, session)["active_revision"] == "r1"
+
+        rules = jobs.decide_editing(session, revision, "finish")
+        queued = jobs.claim()
+        assert (queued.id, queued.operation, queued.source_revision) == (rules, "discover_rules", revision)
 
     asyncio.run(scenario())
 

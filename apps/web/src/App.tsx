@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError, command, post, request, type Locale, type ProgramSelection, type Robot, type Snapshot } from "./api/session";
 import type { EvidenceTarget } from "./evidence/PointGraph";
 import type { MarkedDrawing } from "./drawing/DrawingView";
@@ -6,12 +6,14 @@ import { ChatPanel } from "./components/ChatPanel";
 import { Workspace } from "./components/Workspace";
 import { text } from "./i18n/text";
 import { validationHistory } from "./simulation/validation";
-import { custom, initialState, latestAttachment, sessionReducer } from "./state/sessionReducer";
+import { currentVariant, custom, initialState, latestAttachment, sessionReducer } from "./state/sessionReducer";
 
 type SelectionUpdate = { selection: ProgramSelection; seq: number };
 
 export function App() {
   const [locale, setLocale] = useState<Locale>("en");
+  const [activePane, setActivePane] = useState<"chat" | "workspace">("chat");
+  const sourceInput = useRef<HTMLInputElement>(null);
   const [robots, setRobots] = useState<Robot[]>([]);
   const [cellVersion, setCellVersion] = useState<string>();
   const [session, setSession] = useState<string | null>(null);
@@ -23,13 +25,16 @@ export function App() {
   const [evidence, setEvidence] = useState<{ target: EvidenceTarget; attachmentId?: string } | null>(null);
   const [simulation, setSimulation] = useState<{ id: string; attachmentId?: string }>();
   const [markedDrawing, setMarkedDrawing] = useState<(MarkedDrawing & {
-    attachmentId?: string; activeRevision: string | null;
+    attachmentId?: string; workingRevision: string | null;
   }) | null>(null);
   const [state, dispatch] = useReducer(sessionReducer, initialState);
   const copy = text[locale];
   const validation = useMemo(() => validationHistory(state.events), [state.events]);
 
-  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = `AI Impact Network · ${text[locale].title}`;
+  }, [locale]);
   useEffect(() => {
     let active = true;
     let stream: EventSource | undefined;
@@ -109,11 +114,16 @@ export function App() {
     if (updated) latestSelection = updated as ProgramSelection;
   }
   const attachment = latestAttachment(state.events);
+  const variant = currentVariant(state.events, attachment?.artifact_id, revision);
+  const workingRevision = variant?.revision_id ?? revision;
   const activeMark = markedDrawing && markedDrawing.attachmentId === attachment?.artifact_id &&
-    (markedDrawing.activeRevision === revision || markedDrawing.drawing.revision_id === revision) ? markedDrawing : null;
+    (markedDrawing.workingRevision === workingRevision || markedDrawing.drawing.revision_id === workingRevision) ? markedDrawing : null;
   function inspectSimulation(id?: string) {
     setSimulation(id ? { id, attachmentId: attachment?.artifact_id } : undefined);
-    if (id) setEvidence(null);
+    if (id) {
+      setEvidence(null);
+      setActivePane("workspace");
+    }
   }
   const selection = savingSelection ?? (savedSelection && savedSelection.seq > state.lastSeq
     ? savedSelection.selection : latestSelection);
@@ -129,44 +139,61 @@ export function App() {
 
   return <>
     <header className="top">
-      <h1>{copy.title}</h1>
-      {context && selection && <div className="selection">
-        <label>{copy.arm}
-          <select aria-label={copy.arm} value={selection.robot_id} onChange={(event) => changeRobot(event.target.value)}
-            disabled={!robots.length || !!savingSelection}>
-            {robots.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label>
-        <label>{copy.sequence}
-          <select aria-label={copy.sequence} value={selection.program_id} disabled={!sequences.length || !!savingSelection}
-            onChange={(event) => void changeSelection({ robot_id: selection.robot_id, program_id: event.target.value })}>
-            {sequences.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label>
-      </div>}
-      <select className="language-select" aria-label="Language" disabled={!session} value={locale} onChange={(event) => void changeLocale(event.target.value as Locale)}>
-        <option value="en">English</option><option value="de">Deutsch</option>
-      </select>
+      <div className="wrap hdr app-header">
+        <div className="product-brand">
+          <span className="logo"><img src="/brand/logo-hell.png" width="1000" height="234" alt="AI Impact Network" /></span>
+          <h1>{copy.title}</h1>
+        </div>
+        {context && selection && <div className="selection">
+          <label>{copy.arm}
+            <select className="inp" aria-label={copy.arm} value={selection.robot_id}
+              onChange={(event) => changeRobot(event.target.value)} disabled={!robots.length || !!savingSelection}>
+              {robots.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+          <label>{copy.sequence}
+            <select className="inp" aria-label={copy.sequence} value={selection.program_id} disabled={!sequences.length || !!savingSelection}
+              onChange={(event) => void changeSelection({ robot_id: selection.robot_id, program_id: event.target.value })}>
+              {sequences.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+        </div>}
+        <div className="lang" role="group" aria-label={copy.language}>
+          <button type="button" lang="en" aria-label="English" aria-pressed={locale === "en"}
+            disabled={!session} onClick={() => void changeLocale("en")}>EN</button>
+          <button type="button" lang="de" aria-label="Deutsch" aria-pressed={locale === "de"}
+            disabled={!session} onClick={() => void changeLocale("de")}>DE</button>
+        </div>
+      </div>
     </header>
     {context && error && <p className="error" role="alert">{copy.actionError}</p>}
-    {session && context ? <main className="workbench">
+    {session && context ? <main className="workbench" data-pane={activePane}>
+      <nav className="pane-switch" aria-label={copy.panes}>
+        <button type="button" className="btn sm" aria-controls="chat-pane"
+          aria-pressed={activePane === "chat"} onClick={() => setActivePane("chat")}>{copy.chat}</button>
+        <button type="button" className="btn sm" aria-controls="workspace-pane"
+          aria-pressed={activePane === "workspace"} onClick={() => setActivePane("workspace")}>{copy.workspace}</button>
+      </nav>
       <ChatPanel copy={copy} locale={locale} session={session} events={state.events} revision={revision} attachment={attachment} onSketchFocus={setSketchFocus}
-        validation={validation} inspectSimulation={inspectSimulation}
-        onEvidence={(target) => setEvidence({ target, attachmentId: attachment?.artifact_id })}
+        variantRevision={variant?.revision_id} validation={validation} inspectSimulation={inspectSimulation} sourceInput={sourceInput}
+        onEvidence={(target) => {
+          setEvidence({ target, attachmentId: attachment?.artifact_id });
+          setActivePane("workspace");
+        }}
         marked={activeMark} onChooseDimension={(dimension) => setMarkedDrawing((current) => current && {
           ...current, mark: { kind: "dimension", dimension },
         })} onClearMark={() => setMarkedDrawing(null)} />
       <Workspace key={attachment?.artifact_id ?? "empty"} copy={copy} locale={locale} session={session} attachment={attachment} events={state.events} sketchFocus={sketchFocus} revision={revision}
-        validation={validation} cellVersion={cellVersion} selectedBatch={simulation?.attachmentId === attachment?.artifact_id ? simulation?.id : undefined}
-        inspectSimulation={inspectSimulation}
+        variant={variant} validation={validation} cellVersion={cellVersion} selectedBatch={simulation?.attachmentId === attachment?.artifact_id ? simulation?.id : undefined}
+        inspectSimulation={inspectSimulation} attachSource={() => sourceInput.current?.click()}
         evidence={evidence?.attachmentId === attachment?.artifact_id ? evidence?.target ?? null : null} closeEvidence={() => setEvidence(null)}
         marked={activeMark} onMark={(drawing) => setMarkedDrawing({
-          ...drawing, activeRevision: revision, attachmentId: attachment?.artifact_id,
+          ...drawing, workingRevision, attachmentId: attachment?.artifact_id,
         })} />
     </main> : <main className="startup">
       {error ? <>
         <p role="alert">{copy.actionError}</p>
-        <button type="button" onClick={() => {
+        <button className="btn" type="button" onClick={() => {
           setError(false);
           setConnectionAttempt((attempt) => attempt + 1);
         }}>{copy.retry}</button>

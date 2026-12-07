@@ -72,7 +72,9 @@ class Jobs:
             if prior["request_hash"] != request_hash:
                 raise Conflict("Command ID already exists with different input")
             return prior["id"]
-        if operation not in INDEPENDENT_JOBS and session["active_revision"] != revision:
+        if operation == "edit_parameter":
+            payload = {**payload, "artifact_id": self.latest_upload(conn, session_id)}
+        if not self.source_is_current(conn, session_id, operation, revision, payload, session["active_revision"]):
             raise Conflict("Source revision is stale")
         job_id = uuid4().hex
         conn.execute(
@@ -194,6 +196,31 @@ class Jobs:
         return row[0] if row else None
 
     @staticmethod
+    def pending_variant(conn, session_id, active_revision):
+        return conn.execute(
+            """SELECT r.* FROM events e JOIN reviews r ON r.session_id=e.session_id
+               AND r.revision=json_extract(e.payload_json,'$.value.revision_id') AND r.kind='variant_drawing'
+               WHERE e.session_id=? AND json_extract(e.payload_json,'$.name')='variant.ready'
+               AND e.seq>COALESCE((SELECT MAX(seq) FROM events WHERE session_id=e.session_id
+                                   AND json_extract(payload_json,'$.name')='artifact.uploaded'),0)
+               AND COALESCE(json_extract(e.payload_json,'$.value.base_revision'),
+                            json_extract(e.payload_json,'$.value.parent_revision'))=?
+               AND (r.decision IS NULL OR r.decision='comment') ORDER BY e.seq DESC LIMIT 1""",
+            (session_id, active_revision),
+        ).fetchone()
+
+    def source_is_current(self, conn, session_id, operation, revision, payload, active_revision):
+        if operation in INDEPENDENT_JOBS:
+            return True
+        if operation == "edit_parameter":
+            if "artifact_id" in payload and self.latest_upload(conn, session_id) != payload["artifact_id"]:
+                return False
+            draft = self.pending_variant(conn, session_id, active_revision)
+            if draft:
+                return draft["revision"] == revision
+        return active_revision == revision
+
+    @staticmethod
     def original_drawing_decision(conn, session_id, source_id, active_revision):
         row = conn.execute(
             """SELECT r.decision FROM reviews AS r JOIN events AS e
@@ -201,13 +228,15 @@ class Jobs:
                WHERE r.session_id=? AND r.kind='original_drawing'
                AND json_extract(e.payload_json,'$.name')='drawing.ready'
                AND json_extract(e.payload_json,'$.value.source_id')=?
-               AND (r.decision='accept' OR (r.decision IS NULL AND r.source_revision IS ?
+               AND (r.decision='accept' OR ((r.decision IS NULL OR r.decision='comment') AND r.source_revision IS ?
                     AND (json_extract(e.payload_json,'$.value.requested_in_chat')=1
                          OR NOT COALESCE(json_extract(e.payload_json,'$.value.auto_open'),0))))
                ORDER BY r.decision='accept' DESC, e.seq DESC LIMIT 1""",
             (session_id, source_id, active_revision),
         ).fetchone()
-        return "new" if row is None else row["decision"] or "pending"
+        if row is None:
+            return "new"
+        return "accept" if row["decision"] == "accept" else "pending"
 
     def decide(self, session_id, review_id, revision, decision, comment) -> str | None:
         with self.db.transaction() as conn:
@@ -221,7 +250,9 @@ class Jobs:
                 raise Conflict("Review revision is stale")
             if row["decision"] == decision and row["comment"] == comment:
                 return active
-            if row["decision"] is not None or row["source_revision"] != active:
+            draft = self.pending_variant(conn, session_id, active) if row["kind"] == "variant_drawing" else None
+            current = draft["id"] == review_id if draft else row["source_revision"] == active
+            if row["decision"] in ("accept", "reject") or not current:
                 raise Conflict("Review is no longer pending for the active revision")
             drawing = None
             sketch_source = None
@@ -250,33 +281,37 @@ class Jobs:
                         raise Conflict("This drawing belongs to a previous attachment")
             review = PendingReview(review_id, revision, tuple(json.loads(row["artifact_ids_json"])))
             updated = apply_human_decision(review, ReviewDecision(review_id, revision, decision), active)
-            conn.execute("UPDATE reviews SET decision=?,comment=? WHERE id=?",
-                         (decision, comment, review_id))
-            conn.execute("UPDATE sessions SET active_revision=? WHERE id=?", (updated, session_id))
-            seq = self.event(conn, session_id, {"type": "CUSTOM", "name": "review.decided", "value": {
-                "review_id": review_id, "revision_id": revision, "decision": decision,
-                "comment": comment,
-            }})
-            from backend.app.storage.agent_memory import remember_event
-
-            remember_event(
-                conn, session, seq, role="director", kind="decision",
-                subject_id=review_id, revision=revision,
-                summary=f"Technician chose {decision} for {row['kind']} {revision}. {comment or ''}",
-            )
+            self._record_review(conn, session, row, decision, comment, updated)
             if decision == "accept" and drawing and sketch_source:
                 self.enqueue(conn, session_id, f"original:{drawing['mesh_id']}", "simulate_reference",
                              {"artifact_id": drawing["mesh_id"], "source_id": sketch_source}, revision)
             return updated
 
+    def _record_review(self, conn, session, review, decision, comment, active_revision):
+        from backend.app.storage.agent_memory import remember_event
+
+        conn.execute("UPDATE reviews SET decision=?,comment=? WHERE id=?", (decision, comment, review["id"]))
+        conn.execute("UPDATE sessions SET active_revision=? WHERE id=?", (active_revision, session["id"]))
+        seq = self.event(conn, session["id"], {"type": "CUSTOM", "name": "review.decided", "value": {
+            "review_id": review["id"], "revision_id": review["revision"], "decision": decision, "comment": comment,
+        }})
+        remember_event(conn, session, seq, role="director", kind="decision", subject_id=review["id"],
+                       revision=review["revision"], summary=f"Technician chose {decision} for {review['kind']} "
+                                                          f"{review['revision']}. {comment or ''}")
+
     def decide_editing(self, session_id: str, revision: str, decision: str) -> str | None:
         with self.db.transaction() as conn:
             session = self.session_row(conn, session_id)
-            if session["active_revision"] != revision or not conn.execute(
+            active = session["active_revision"]
+            draft = self.pending_variant(conn, session_id, active)
+            current_revision = draft["revision"] if draft else active
+            if current_revision != revision:
+                raise Conflict("Only the latest variant can be confirmed")
+            if not draft and not conn.execute(
                 """SELECT 1 FROM reviews WHERE session_id=? AND revision=?
                    AND kind='variant_drawing' AND decision='accept'""", (session_id, revision),
             ).fetchone():
-                raise Conflict("Approve the current variant drawing before finishing edits")
+                raise Conflict("Only the latest variant can be confirmed")
             upload = conn.execute(
                 """SELECT MAX(seq) FROM events WHERE session_id=?
                    AND json_extract(payload_json,'$.name')='artifact.uploaded'""", (session_id,),
@@ -298,8 +333,10 @@ class Jobs:
             if prior and prior["decision"] == "finish":
                 raise Conflict("Editing was already confirmed for this revision")
             if decision == "finish":
-                if self.editing_in_progress(conn, session_id, revision):
-                    raise Conflict("Finish reviewing the current CAD change first")
+                if self.edit_job_in_progress(conn, session_id, revision):
+                    raise Conflict("Wait for the current CAD change to finish")
+                if draft:
+                    self._record_review(conn, session, draft, "accept", draft["comment"], revision)
                 job_id = self.enqueue(conn, session_id, f"rules:confirmed:{revision}", "discover_rules", {}, revision)
             else:
                 job_id = None
@@ -309,15 +346,15 @@ class Jobs:
             return job_id
 
     @staticmethod
-    def editing_in_progress(conn, session_id: str, revision: str) -> bool:
+    def edit_job_in_progress(conn, session_id: str, revision: str) -> bool:
         return conn.execute(
             """SELECT 1 FROM jobs WHERE session_id=? AND source_revision=?
-               AND operation='edit_parameter' AND state IN ('queued','running')
-               UNION ALL
-               SELECT 1 FROM reviews WHERE session_id=? AND source_revision=?
-               AND kind='variant_drawing' AND decision IS NULL LIMIT 1""",
-            (session_id, revision, session_id, revision),
+               AND operation='edit_parameter' AND state IN ('queued','running') LIMIT 1""",
+            (session_id, revision),
         ).fetchone() is not None
+
+    def editing_in_progress(self, conn, session_id: str, revision: str) -> bool:
+        return bool(self.pending_variant(conn, session_id, revision)) or self.edit_job_in_progress(conn, session_id, revision)
 
     @staticmethod
     def rules_authorized(conn, job: Job) -> bool:
@@ -360,8 +397,8 @@ class Jobs:
             session = self.session_row(conn, session_id)
             if row["state"] == "queued":
                 return "queued"
-            if row["state"] != "failed" or (
-                row["operation"] not in INDEPENDENT_JOBS and row["source_revision"] != session["active_revision"]
+            if row["state"] != "failed" or not self.source_is_current(
+                conn, session_id, row["operation"], row["source_revision"], json.loads(row["payload_json"]), session["active_revision"],
             ):
                 raise Conflict("Only failed work on the active revision can be retried")
             conn.execute("UPDATE jobs SET state='queued',cancel_requested=0,detail=NULL WHERE id=?",

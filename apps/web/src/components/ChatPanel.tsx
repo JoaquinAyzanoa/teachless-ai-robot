@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from "react";
 import { command, request, type Attachment, type Locale, type SessionEvent } from "../api/session";
 import { dimensionLabel, displayExplanation } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
@@ -12,7 +12,7 @@ import { MissingMeasures } from "../sketch/MissingMeasures";
 import type { Sketch } from "../sketch/SketchOverlay";
 import { ValidationActivity, correctionMessage } from "../simulation/ValidationActivity";
 import type { validationHistory } from "../simulation/validation";
-import { ReviewCard, type Review } from "./ReviewCard";
+import { ReviewCard, reviewIsPending, type Review } from "./ReviewCard";
 import { EditingReview } from "./EditingReview";
 
 import { ChatActivity, TraceIcon } from "./ChatActivity";
@@ -31,15 +31,17 @@ function Message({ text, user, copy, cad, recommendationSource }: {
   </article>;
 }
 
-export function ChatPanel({ copy, session, events, revision, attachment, onSketchFocus, marked, onEvidence, locale,
-  validation, inspectSimulation, onChooseDimension, onClearMark }: {
+export function ChatPanel({ copy, session, events, revision, variantRevision, attachment, onSketchFocus, marked, onEvidence, locale,
+  validation, inspectSimulation, onChooseDimension, onClearMark, sourceInput }: {
   copy: Copy; session: string; events: SessionEvent[]; revision: string | null; attachment: Attachment | null;
+  variantRevision?: string;
   onSketchFocus: (field: string) => void;
   locale: Locale;
   onEvidence: (target: EvidenceTarget) => void;
   marked: MarkedDrawing | null;
   onChooseDimension: (dimension: Dimension) => void; onClearMark: () => void;
   validation: ReturnType<typeof validationHistory>; inspectSimulation: (id: string) => void;
+  sourceInput: RefObject<HTMLInputElement | null>;
 }) {
   const dragDepth = useRef(0);
   const transcript = useRef<HTMLDivElement>(null);
@@ -59,8 +61,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const options = selected?.reference_options ?? [];
   const selectedReference = options.length === 1 ? options[0]
     : reference?.dimension === dimensionKey ? reference?.value : undefined;
-  const editApproved = marked?.drawing.revision_id === revision;
-  const editPending = !!marked && (!selected || !editApproved || (options.length > 0 && !selectedReference));
+  const canEditDrawing = marked?.drawing.revision_id === (variantRevision ?? revision);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -84,19 +85,15 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   const currentAttachmentIndex = attachment ? events.findIndex(({ event }) =>
     custom(event, "artifact.uploaded")?.artifact_id === attachment.artifact_id) : -1;
   const attachmentEvents = events.slice(currentAttachmentIndex + 1);
-  const variants = new Map(attachmentEvents.flatMap(({ event }) => {
-    const variant = custom(event, "variant.ready");
-    return variant ? [[variant.revision_id as string, variant.parent_revision as string] as const] : [];
-  }));
-  const acceptedVariant = revision !== null && variants.has(revision) && [...reviews.values()].some((review) =>
-    review.kind === "variant_drawing" && review.revision_id === revision && review.decision === "accept");
   const editingJob = [...activities.values()].some((activity) => activity.operation === "edit_parameter" &&
     ["queued", "running", "cancelling"].includes(activity.state));
-  const pendingVariant = [...reviews.values()].some((review) => review.kind === "variant_drawing" &&
-    !review.decision && variants.get(review.revision_id) === revision);
-  const editingInProgress = editingJob || pendingVariant;
+  const editPending = !!marked && (!selected || !canEditDrawing || editingJob || (options.length > 0 && !selectedReference));
+  const variantIsDraft = !!variantRevision && variantRevision !== revision;
+  const draftReview = variantIsDraft && [...reviews.values()].find((review) =>
+    review.kind === "variant_drawing" && review.revision_id === variantRevision && reviewIsPending(review));
+  const editingInProgress = editingJob || variantIsDraft;
   const editingChoice = [...attachmentEvents].reverse().find(({ event }) =>
-    custom(event, "editing.decided")?.revision_id === revision && revision !== null);
+    variantRevision && custom(event, "editing.decided")?.revision_id === variantRevision);
   const editingDecision = editingChoice && custom(editingChoice.event, "editing.decided")?.decision;
   const finishedAt = editingDecision === "finish" ? editingChoice?.seq : undefined;
   const candidateEvent = [...events].reverse().find(({ event }) =>
@@ -113,7 +110,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     .find((value) => value?.variant_revision === revision) as RuleProposal | undefined;
   const reviewedRules = new Set(events.map(({ event }) => custom(event, "rules.reviewed")?.review_id));
   const rulesAlreadyReviewed = !!ruleProposal && reviewedRules.has(ruleProposal.review_id);
-  const showEditingReview = acceptedVariant && !editingInProgress && finishedAt === undefined && !rulesAlreadyReviewed;
+  const showEditingReview = variantRevision && finishedAt === undefined && (variantIsDraft || !rulesAlreadyReviewed);
+  const editingReviewDisabled = editingJob || sending || pendingUpload;
   const activeSketch = [...attachmentEvents].reverse().map(({ event }) => custom(event, "sketch.ready"))
     .find((value) => value?.source_id === attachment?.artifact_id) as Sketch | undefined;
   const activeSketchDrawing = activeSketch && [...attachmentEvents].reverse()
@@ -130,6 +128,15 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
   }));
   const answered = new Set(events.map(({ event }) => custom(event, "sketch.answered")?.review_id));
   const placeholder = activeSketch?.missing.length ? copy.sketchReplyPlaceholder : copy.placeholder;
+
+  async function decideReview(review: Review, decision: string, comment: string) {
+    if (decision === "finish") {
+      await command(session, "editing_decision", { decision: "finish" }, review.revision_id);
+      return;
+    }
+    await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
+      decision, comment: comment || null }, review.revision_id);
+  }
 
   async function invoke(kind: string, payload: object) {
     setError(null);
@@ -151,11 +158,12 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         message: draft.trim(), mapping_id: marked.drawing.mapping_id,
         dimension_id: selected.dimension_id, reference: selectedReference,
       } : { message: draft.trim(), artifact_id: attachment?.artifact_id };
-      const key = JSON.stringify([payload, revision]);
+      const sourceRevision = selected && marked ? marked.drawing.revision_id : revision;
+      const key = JSON.stringify([payload, sourceRevision]);
       if (pendingCommand.current?.key !== key) {
         pendingCommand.current = { key, id: crypto.randomUUID() };
       }
-      await command(session, kind, payload, revision, pendingCommand.current.id);
+      await command(session, kind, payload, sourceRevision, pendingCommand.current.id);
       pendingCommand.current = null;
       setDraft("");
     } catch {
@@ -210,14 +218,16 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
     else setError(copy.singleAttachment);
   }
 
-  return <section className="panel chat" aria-label={copy.chat}
+  return <section id="chat-pane" className="platform chat" aria-label={copy.chat}
     onDragEnter={enterFileDrag} onDragOver={allowFileDrop} onDragLeave={leaveFileDrag} onDrop={dropFile}>
     {draggingFile && <div className="attachment-drop" role="status">{copy.dropAttachment}</div>}
     <header className="chat-header">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Zm3 5h8m-8 3h5" />
-      </svg>
+      <span className="panel-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Zm3 5h8m-8 3h5" />
+        </svg>
+      </span>
       <h2>{copy.chat}</h2>
       <div className="chat-live" aria-live="polite">
         {live && <><span aria-hidden="true" />{copy[actorLabels[live.actor]]} · {copy.working}</>}
@@ -256,20 +266,14 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
         const requested = custom(event, "review.requested");
         const review = requested && reviews.get(requested.review_id);
         if (review && (unattended.has(review.revision_id) ||
-            (!review.decision && olderSketchDrawings.has(review.revision_id)) ||
-            (!review.decision && review.kind === "variant_drawing" && variants.get(review.revision_id) !== revision) ||
-            (!review.decision && review.source_id && review.source_id !== attachment?.artifact_id))) return null;
+            (reviewIsPending(review) && (review.kind === "variant_drawing" || olderSketchDrawings.has(review.revision_id) ||
+              (review.source_id && review.source_id !== attachment?.artifact_id))))) return null;
         return review ? <ReviewCard key={seq} review={review} copy={copy}
           nextStep={review.kind === "original_drawing" && review.decision === "accept" &&
             review.revision_id === revision && review.revision_id === activeSketchDrawing?.revision_id &&
             !editingInProgress ? copy.selectSketchEdit : undefined}
-          decide={async (review, decision, comment) => {
-            await command(session, "review", { review_id: review.review_id, revision_id: review.revision_id,
-              decision, comment: comment || null }, review.revision_id);
-          }} /> : null;
+          decide={decideReview} /> : null;
       })}
-      {showEditingReview && revision && <EditingReview key={revision} copy={copy} session={session} revision={revision}
-        keepEditing={editingDecision === "keep_editing"} disabled={sending || pendingUpload} />}
       {release && !editingInProgress && <ReleasePanel key={release.review_id} release={release} decision={releaseDecision}
         copy={copy} locale={locale} session={session} />}
       {candidate && !editingInProgress && <CandidateView copy={copy} candidate={candidate}
@@ -279,7 +283,11 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
       {ruleProposal && !editingInProgress && (finishedAt !== undefined || rulesAlreadyReviewed) && <RuleReview key={ruleProposal.review_id} proposal={ruleProposal} copy={copy}
         session={session} reviewed={reviewedRules.has(ruleProposal.review_id)} />}
     </div>
-    <form className="compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+    {showEditingReview && (draftReview
+      ? <ReviewCard key={draftReview.review_id} review={draftReview} copy={copy} decide={decideReview}
+          nextStep={copy.editingQuestionDetail} finishEditing disabled={editingReviewDisabled} />
+      : <EditingReview key={variantRevision} copy={copy} session={session} revision={variantRevision} disabled={editingReviewDisabled} />)}
+    <form className="panel compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <textarea aria-label={placeholder} placeholder={placeholder} value={draft} onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -297,8 +305,8 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             {dimensionLabel(dimension.label)} · {dimension.value_mm} mm
           </option>)}
         </select> : <strong role="status" title={markLabel}>{markLabel}</strong>}
-        {selected && !editApproved && <span className="drawing-mark-note" title={copy.approveToEdit}>{copy.approveToEdit}</span>}
-        {selected && editApproved && dimensionKey && options.length > 1 &&
+        {selected && !canEditDrawing && <span className="drawing-mark-note" title={copy.approveToEdit}>{copy.approveToEdit}</span>}
+        {selected && canEditDrawing && dimensionKey && options.length > 1 &&
           <select aria-label={copy.fixedReference} title={copy.fixedReference}
             value={selectedReference ?? ""} onChange={(event) => setReference({
               dimension: dimensionKey, value: event.target.value,
@@ -308,7 +316,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
               {copy[option as "min" | "max" | "center" | "axis"]}
             </option>)}
           </select>}
-        <button className="drawing-mark-clear" type="button" aria-label={copy.clearMark} title={copy.clearMark}
+        <button className="btn drawing-mark-clear" type="button" aria-label={copy.clearMark} title={copy.clearMark}
           onClick={() => { setReference(null); onClearMark(); }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
@@ -322,7 +330,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
             strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21.4 11.6l-9.2 9.2a5.5 5.5 0 0 1-7.8-7.8l9.9-9.9a3.7 3.7 0 0 1 5.2 5.2l-9.9 9.9a1.8 1.8 0 0 1-2.6-2.6l9.2-9.2" />
           </svg>
-          <input type="file" aria-label={copy.attach} disabled={uploading} accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => {
+          <input ref={sourceInput} type="file" aria-label={copy.attach} disabled={uploading} accept=".step,.stp,.png,.jpeg,.jpg,.webp" onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";
             void upload(file);
@@ -335,7 +343,7 @@ export function ChatPanel({ copy, session, events, revision, attachment, onSketc
           </svg>
           <span>{attachment.filename}</span>
         </span>}
-        <button className="primary send-button" type="submit" aria-label={copy.send} title={copy.send}
+        <button className="btn navy send-button" type="submit" aria-label={copy.send} title={copy.send}
           disabled={!draft.trim() || sending || pendingUpload || editPending}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

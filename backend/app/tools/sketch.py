@@ -72,6 +72,11 @@ async def analyze_photo(
         missing = any(isinstance(field, Unknown) for field in previous.observations)
         request = " ".join(message.strip().casefold().strip(".!?¡¿").split())
         if request in CONTINUE_REQUESTS:
+            if not missing and review == "new":
+                from backend.app.workflows.clarify_sketch import clarify_sketch
+
+                if clarification := clarify_sketch(jobs, store, job, prior):
+                    return clarification
             return sketch_next_step("measurements" if missing else review, locale)
 
     audit({"type": "CUSTOM", "name": "workflow.handoff", "value": {"role": "cad"}})
@@ -109,12 +114,13 @@ async def analyze_photo(
 
 
 def sketch_publication(
-    store, job, sketch, image_id, original_id, image_size, revision, artifacts=(),
+    store, job, sketch, image_id, original_id, image_size, revision, artifacts=(), *, clarifies=None,
 ):
     path = store.attempt_dir(job.id, job.attempt) / "sketch.json"
     payload = {
         "review_id": uuid4().hex, "source_id": original_id, "image_id": image_id,
         "image_size": image_size, "sketch": sketch.model_dump(mode="json"),
+        **({"clarifies": clarifies} if clarifies else {}),
     }
     path.write_text(json.dumps(payload, allow_nan=False))
     result = store.seal(path, revision, "sketch")
@@ -123,6 +129,7 @@ def sketch_publication(
         {"type": "CUSTOM", "name": "sketch.ready", "value": {
             "review_id": payload["review_id"], "image_id": image_id, "source_id": original_id,
             "artifact_id": result.id, "image_size": image_size, "missing": unknown,
+            **({"clarifies": clarifies} if clarifies else {}),
         }},
     ))
 
@@ -146,6 +153,7 @@ def publish_sketch_answers(store, job, sketch, payload, revision):
     result = sketch_publication(
         store, job, sketch, payload["image_id"], payload["source_id"],
         payload["image_size"], revision,
+        clarifies=payload.get("clarifies") if any(isinstance(field, Unknown) for field in sketch.observations) else None,
     )
     return Publication(result.artifacts, events=(
         {"type": "CUSTOM", "name": "sketch.answered", "value": {"review_id": payload["review_id"]}},

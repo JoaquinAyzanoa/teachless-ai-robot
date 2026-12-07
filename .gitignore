@@ -222,6 +222,13 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Agents
+AGENTS.md
+CLAUDE.md
+
+#blueprints
+/blueprints
+/hackathon-info
 # Local application state
 /data/
 /node_modules/
@@ -229,3 +236,5 @@ __marimo__/
 /apps/web/dist/
 /playwright-report/
 /test-results/
+/.agents
+/.claude

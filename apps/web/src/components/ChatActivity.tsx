@@ -83,7 +83,7 @@ function CadQueryCode({ session, artifactId, copy }: { session: string; artifact
       </>}
     </> : failed ? <div className="trace-code-error">
       <span role="alert">{copy.cadCodeUnavailable}</span>
-      <button onClick={() => setFailed(false)}>{copy.retry}</button>
+      <button className="btn sm" onClick={() => setFailed(false)}>{copy.retry}</button>
     </div> : <p role="status">{copy.loadingCadCode}</p>)}
   </details>;
 }
@@ -147,6 +147,8 @@ export function ChatActivity({ activity, copy, locale, session, invoke }: {
 
   const issues = !!cadBlocked || capacityBlocked || activity.awaitingClarification ||
     (state === "completed" && progress?.passed !== undefined && progress.passed < progress.finished);
+  const statusTone = state === "failed" ? "p-bad" : issues ? "p-warn"
+    : state === "completed" ? "p-ok" : active ? "p-cyan" : "";
 
   return <article className="chat-activity" data-job-id={id} data-state={state} data-issues={issues || undefined}>
     <div className="trace-head">
@@ -157,7 +159,7 @@ export function ChatActivity({ activity, copy, locale, session, invoke }: {
           : copy[actorLabels[actor]] !== title && <span>{copy[actorLabels[actor]]}</span>}
       </div>
       <div className="trace-meta">
-        <span className="trace-status" aria-live="polite"><span aria-hidden="true" />{stateText}</span>
+        <span className={`trace-status pill dot ${statusTone}`} aria-live="polite">{stateText}</span>
         {activity.started != null && <TraceTime started={activity.started} ended={activity.ended} active={active} locale={locale} />}
       </div>
     </div>
@@ -185,15 +187,15 @@ export function ChatActivity({ activity, copy, locale, session, invoke }: {
     </div>}
     {activity.error && <p className="activity-error" role="status">{activity.error}</p>}
     {(expandable || (id && (active || state === "failed" || state === "queued"))) && <div className="trace-footer">
-      {expandable && <button className="trace-disclosure" aria-expanded={open}
+      {expandable && <button className="btn trace-disclosure" aria-expanded={open}
         onClick={() => setDisclosure(!open)}>
         <TraceIcon name="chevron" size={14} />
         {copy.activity} {history.length > 0 && <span className="trace-count">{history.length}</span>}
       </button>}
       {id && (state === "running" || state === "queued") &&
-        <button className="activity-action" onClick={() => invoke("cancel", { job_id: id })}>{copy.cancel}</button>}
+        <button className="btn activity-action" onClick={() => invoke("cancel", { job_id: id })}>{copy.cancel}</button>}
       {id && state === "failed" &&
-        <button className="activity-action" onClick={() => invoke("retry", { job_id: id })}>{copy.retry}</button>}
+        <button className="btn activity-action" onClick={() => invoke("retry", { job_id: id })}>{copy.retry}</button>}
     </div>}
     {expandable && open && <div className="trace-body">
       {!!history.length && <ol>{history.map((step) =>

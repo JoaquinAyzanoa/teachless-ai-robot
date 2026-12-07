@@ -52,7 +52,7 @@ test("one card focuses two different regions and submits both measurements", asy
   }});
 });
 
-test("a stopped sketch reconstruction shows what to fix and a verified plan opens for review", async ({ page }) => {
+test("the Director asks about the blocked measurement and the verified drawing opens for review", async ({ page }) => {
   const metadata = { jobId: "sketch-cad", attempt: 1 };
   let verified = false;
   let approved = false;
@@ -83,7 +83,15 @@ test("a stopped sketch reconstruction shows what to fix and a verified plan open
           mapping_id: "drawing-map", mesh_id: "sketch-mesh" }, true),
         event("review.requested", { review_id: "r", revision_id: "r1", kind: "original_drawing" }, true),
         ...(approved ? [event("review.decided", { review_id: "r", revision_id: "r1", decision: "accept" })] : []),
-      ] : []),
+      ] : [
+        event("chat.reply", { author: "director", clarification: true,
+          text: "Hole center from the front edge · The recorded value is 20 mm. CAD measured 36 mm.\n\nWhat value and reference edge should CAD use for this dimension? Reply here or in the card." }),
+        event("sketch.ready", { artifact_id: "clarification", source_id: "photo", image_id: "photo",
+          review_id: "clarification-review", clarifies: "sketch", image_size: [100, 50], missing: [
+            { field_id: "hole_center_y", feature_id: "hole", label: "Hole center from the front edge",
+              allow_through: false, region: { xmin: .12, ymin: .1, xmax: .2, ymax: .2 } },
+          ] }),
+      ]),
       { type: "RUN_FINISHED", metadata },
     ];
     await route.fulfill({ json: { ...snapshot, active_revision: approved ? "r1" : null, last_seq: events.length,
@@ -112,6 +120,13 @@ test("a stopped sketch reconstruction shows what to fix and a verified plan open
   await activity.getByRole("button", { name: /Activity/ }).click();
   await expect(activity).toContainText("CAD attempt 4/6");
   await expect(activity).toContainText("Hole center from the front edge · Measurement differs · 20 → 36 mm");
+  const question = page.getByText("CAD measured 36 mm.", { exact: false }).locator("..");
+  await expect(question).toContainText("Director");
+  await expect(question).toContainText("What value and reference edge should CAD use for this dimension?");
+  await expect(activity).not.toContainText("What value and reference edge should CAD use for this dimension?");
+  await expect(page.getByText("Confirm the highlighted dimensions", { exact: true })).toBeVisible();
+  await expect(page.getByRole("spinbutton", { name: "Hole center from the front edge" })).toBeVisible();
+  await expect(workspace.getByTestId("sketch-focus")).toHaveAttribute("x", "12");
   await workspace.getByRole("button", { name: "View unverified solid" }).click();
   await expect(workspace.getByText("Unverified reconstruction", { exact: true })).toBeVisible();
   await expect(workspace.locator("canvas")).toBeVisible();

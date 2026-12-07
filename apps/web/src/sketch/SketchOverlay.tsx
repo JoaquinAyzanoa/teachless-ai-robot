@@ -11,7 +11,7 @@ export type Missing = {
 };
 export type Sketch = {
   review_id: string; source_id: string; image_id: string; artifact_id: string;
-  image_size: [number, number]; missing: Missing[];
+  image_size: [number, number]; missing: Missing[]; clarifies?: string;
 };
 
 function DimensionOnPhoto({ guide, width, height }: { guide: DimensionGuide; width: number; height: number }) {
@@ -52,18 +52,17 @@ export function SketchOverlay({ sketch, session, fieldId, copy }: {
   const guide = field?.dimension_guide;
   return <div className="sketch-view">
     <div className="actions">
-      <button onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
+      <button className="btn sm" onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
       <span>{Math.round(zoom * 100)}%</span>
-      <button onClick={() => setZoom(Math.min(3, zoom + .25))}>+</button>
+      <button className="btn sm" onClick={() => setZoom(Math.min(3, zoom + .25))}>+</button>
     </div>
     <div className="sketch-scroll">
       <svg viewBox={`0 0 ${width} ${height}`} style={{ width: `${zoom * 100}%` }}
         role="img" aria-label={copy.sketch}>
         <image href={artifactUrl(session, sketch.image_id)} width={width} height={height} />
         {guide ? <DimensionOnPhoto guide={guide} width={width} height={height} />
-          : region && <rect data-testid="sketch-focus" x={region.xmin * width} y={region.ymin * height}
-          width={(region.xmax - region.xmin) * width} height={(region.ymax - region.ymin) * height}
-          fill="#1a6ff033" stroke="#1a6ff0" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+          : region && <rect className="sketch-focus" data-testid="sketch-focus" x={region.xmin * width} y={region.ymin * height}
+          width={(region.xmax - region.xmin) * width} height={(region.ymax - region.ymin) * height} />}
       </svg>
     </div>
   </div>;

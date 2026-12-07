@@ -1,4 +1,5 @@
 import cytoscape from "cytoscape";
+import { brandColor } from "../brand/color";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { artifactUrl, drawingUrl, request } from "../api/session";
 import { contextLabel, displayExplanation, fieldLabel, frameLabel, pointLabel, scenarioLabel } from "../i18n/labels";
@@ -107,15 +108,15 @@ export function PointGraph({ target, session, copy }: {
       ],
       style: [
         { selector: "node", style: {
-          "background-color": "#1a6ff0", label: "data(label)", "text-wrap": "ellipsis",
+          "background-color": brandColor("--blue"), color: brandColor("--ink"), label: "data(label)", "text-wrap": "ellipsis",
           "text-max-width": "130px", "font-size": 11, "text-margin-y": 8, "text-valign": "bottom",
         }},
-        { selector: "node[type = 'CapabilityCheck']", style: { "text-max-width": "76px", "background-color": "#147955" } },
-        { selector: "node[type = 'CapabilityCheck'][status = 'blocked']", style: { "background-color": "#b62d3a" } },
-        { selector: "node[type = 'Point']", style: { "background-color": "#0d2a52", width: 42, height: 42 } },
-        { selector: "edge", style: { width: 1.5, "line-color": "#93b1cc", "target-arrow-shape": "triangle",
-          "target-arrow-color": "#93b1cc", "curve-style": "bezier" } },
-        { selector: ":selected", style: { "border-width": 3, "border-color": "#0a85d4" } },
+        { selector: "node[type = 'CapabilityCheck']", style: { "text-max-width": "76px", "background-color": brandColor("--ok-t") } },
+        { selector: "node[type = 'CapabilityCheck'][status = 'blocked']", style: { "background-color": brandColor("--bad-t") } },
+        { selector: "node[type = 'Point']", style: { "background-color": brandColor("--navy"), width: 42, height: 42 } },
+        { selector: "edge", style: { width: 1.5, "line-color": brandColor("--mute"), "target-arrow-shape": "triangle",
+          "target-arrow-color": brandColor("--mute"), "curve-style": "bezier" } },
+        { selector: ":selected", style: { "border-width": 3, "border-color": brandColor("--cyan") } },
       ],
       layout: { name: "breadthfirst", directed: true, roots: [data.root_id], padding: 28 },
       maxZoom: 2.5,

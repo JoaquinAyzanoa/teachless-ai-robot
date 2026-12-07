@@ -37,8 +37,8 @@ export function MissingMeasures({ sketch, copy, session, revision, focus, answer
     }
   }
   return <form className="card missing" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-    <strong>{copy.missingMeasures}</strong>
-    {!answered && <p><b>{copy.cadAgent}</b> · {copy.sketchQuestion}</p>}
+    <strong>{sketch.clarifies ? copy.confirmSketchMeasures : copy.missingMeasures}</strong>
+    {!answered && !sketch.clarifies && <p><b>{copy.cadAgent}</b> · {copy.sketchQuestion}</p>}
     {answered ? <p>{copy.measuresSaved}</p> : sketch.missing.map((field) => {
       const draft = get(field.field_id);
       return <fieldset key={field.field_id} onFocus={() => focus(field.field_id)}>
@@ -56,7 +56,7 @@ export function MissingMeasures({ sketch, copy, session, revision, focus, answer
         </div>
       </fieldset>;
     })}
-    {!answered && <button className="primary" type="submit" disabled={busy}>{copy.send}</button>}
+    {!answered && <button className="btn navy" type="submit" disabled={busy}>{copy.send}</button>}
     {error && <span role="alert">{copy.actionError}</span>}
   </form>;
 }

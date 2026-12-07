@@ -238,6 +238,8 @@ test("the final validation explains measured failures, uncertain results and a s
   await expect(grid.getByText(/Closing speed 50 → 35%/)).toBeVisible();
   await grid.getByText("Why this adjustment?", { exact: true }).click();
   await expect(grid.getByText("Raise the jaws to clear the tilted part.")).toBeVisible();
+  await grid.getByRole("button", { name: "Add a comment" }).click();
+  await expect(grid.getByRole("textbox", { name: "Review comment" })).toBeVisible();
   await expect(grid.getByText("If accepted, run all eight scenarios with the same limits.")).toBeVisible();
   await grid.getByRole("button", { name: "Accept correction and rerun" }).click();
   await expect.poll(() => requested).toMatchObject({ kind: "correct_simulation", revision_id: "v1",

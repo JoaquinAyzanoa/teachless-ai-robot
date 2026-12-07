@@ -47,6 +47,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
   const detailView = useRef<HTMLDivElement>(null);
   const measured = detail?.apertures_mm?.close ?? detail?.grasp?.width_mm;
   const [comment, setComment] = useState("");
+  const [showComment, setShowComment] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [submittedJob, setSubmittedJob] = useState<string>();
@@ -92,6 +93,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
       if (choice !== "comment") setSubmittedJob(response.job_id);
       if (choice === "accept" || choice === "revalidate") onRerun();
       setComment("");
+      setShowComment(false);
     } catch { setError(true); }
     finally { setBusy(false); }
   }
@@ -102,7 +104,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
       <span>{run.height == null ? copy.standardTransfer : `${copy.transferHeight} · ${run.height} mm`}</span>
       {batch?.grip_profile === "gradual" && <span>{copy.gradualGrip}</span>}
     </div>}
-    {canRevalidate && <div><button className="primary" disabled={pending} onClick={() => void correct("revalidate")}>
+    {canRevalidate && <div><button className="btn navy" disabled={pending} onClick={() => void correct("revalidate")}>
       {pending ? copy.working : copy.revalidateCell}
     </button></div>}
     {batch && <ValidationOutcome batch={batch} copy={copy} locale={locale}
@@ -110,7 +112,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
     {canAskForAdvice && <div>
       {askingForAdvice ? <p role="status">{copy.waitingForGripAI}</p>
         : gripAdviceJob && <p role="status">{copy.gripAIUnavailable}</p>}
-      {!askingForAdvice && (!gripAdviceJob || failedAdviceId) && <button type="button" className="primary"
+      {!askingForAdvice && (!gripAdviceJob || failedAdviceId) && <button type="button" className="btn navy"
         disabled={busy} onClick={() => void askForAdvice()}>{failedAdviceId ? copy.retry : copy.askGripAI}</button>}
     </div>}
     {batch?.proposal && (canCorrect || "origin" in batch.proposal) && <section className="card rule-review grip-review">
@@ -122,11 +124,17 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
       </details>}
       {canCorrect && decision?.decision !== "reject" && <>
         {"origin" in batch.proposal && <p>{copy.gripAIRecheck}</p>}
-        <label>{copy.observation}<textarea value={comment} onChange={(event) => setComment(event.target.value)} /></label>
+        {showComment && <label>{copy.observation}
+          <textarea value={comment} onChange={(event) => setComment(event.target.value)} />
+        </label>}
         <div className="actions">
-          <button className="primary" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>
-          <button onClick={() => void correct("reject")} disabled={pending}>{copy.reject}</button>
-          <button onClick={() => void correct("comment")} disabled={pending || !comment.trim()}>{copy.comment}</button>
+          <button className="btn navy" onClick={() => void correct("accept")} disabled={pending}>{copy.acceptCorrection}</button>
+          <button className="btn" onClick={() => void correct("reject")} disabled={pending}>{copy.reject}</button>
+          {showComment && <button className="btn" onClick={() => void correct("comment")}
+            disabled={pending || !comment.trim()}>{copy.comment}</button>}
+          <button className="btn" type="button" aria-expanded={showComment} onClick={() => setShowComment(!showComment)}>
+            {showComment ? copy.hideComment : copy.addComment}
+          </button>
         </div>
       </>}
     </section>}
@@ -134,7 +142,7 @@ export function ScenarioGrid({ run, session, copy, locale, progress, interruptio
     {(batch || !interruption) && <div className="scenario-cards">
       {ids.map((id) => {
         const card = results.find((r) => r.scenario_id === id);
-        return <button type="button" className="scenario-card" key={id} disabled={!card}
+        return <button type="button" className="feat scenario-card" key={id} disabled={!card}
           aria-pressed={detail?.scenario_id === id} onClick={() => card && inspectScenario(id)}>
           <b>{scenarioLabel(id, copy)}</b>
           {card && <span className={`scenario-icon ${card.status}`}>

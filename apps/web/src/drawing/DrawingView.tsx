@@ -9,6 +9,10 @@ export type Drawing = {
   requested_in_chat?: boolean;
   source_id: string; revision_id: string; drawing_id: string; mapping_id: string; mesh_id: string;
 };
+export type VariantDrawing = Drawing & {
+  parent_revision: string; base_revision?: string; label: string; before_mm: number; after_mm: number;
+  dependent_dimension?: { parameter_id: "depth" | "floor-thickness"; before_mm: number; after_mm: number };
+};
 export type Dimension = {
   dimension_id: string; feature_id: string; parameter_id: string; view_id: string;
   label: string; value_mm: number; hit_box: [number, number, number, number];
@@ -57,11 +61,11 @@ export function DrawingView({ drawing, display = drawing, session, copy, mark, o
 
   return <div className="drawing-view">
     <div className="drawing-toolbar">
-      <button onClick={() => setZoom(1)}>{copy.fitDrawing}</button>
-      <button title={copy.zoomOut} disabled={zoom === 1} onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
+      <button className="btn sm" onClick={() => setZoom(1)}>{copy.fitDrawing}</button>
+      <button className="btn sm" title={copy.zoomOut} disabled={zoom === 1} onClick={() => setZoom(Math.max(1, zoom - .25))}>−</button>
       <output>{Math.round(zoom * 100)}%</output>
-      <button title={copy.zoomIn} disabled={zoom === 3} onClick={() => setZoom(Math.min(3, zoom + .25))}>+</button>
-      <a className="download" href={svgUrl} download="drawing.svg">{copy.downloadDrawing}</a>
+      <button className="btn sm" title={copy.zoomIn} disabled={zoom === 3} onClick={() => setZoom(Math.min(3, zoom + .25))}>+</button>
+      <a className="btn sm" href={svgUrl} download="drawing.svg">{copy.downloadDrawing}</a>
     </div>
     <div className="drawing-paper">
       <svg viewBox={`0 0 ${map.width} ${map.height}`} style={{ width: `${zoom * 100}%` }}
@@ -104,8 +108,8 @@ export function DrawingView({ drawing, display = drawing, session, copy, mark, o
           return <rect key={dimension.dimension_id} x={x} y={y} width={width} height={height}
             role="button" aria-label={`${dimensionLabel(dimension.label)} ${dimension.value_mm} mm`}
             aria-pressed={focus === dimension.dimension_id}
-            fill={focus === dimension.dimension_id ? "#1a6ff033" : "transparent"}
-            stroke={focus === dimension.dimension_id ? "#1a6ff0" : "transparent"}
+            fill={focus === dimension.dimension_id ? "var(--selection-fill)" : "transparent"}
+            stroke={focus === dimension.dimension_id ? "var(--blue)" : "transparent"}
             tabIndex={0}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
@@ -117,7 +121,7 @@ export function DrawingView({ drawing, display = drawing, session, copy, mark, o
         })}
         {stroke.length > 1 && (mark || marking.current) && <polyline className="drawing-highlighter"
           points={stroke.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none"
-          stroke={mark?.kind === "unmatched" && !marking.current ? "#db5a6c" : "#f6b900"}
+          stroke={mark?.kind === "unmatched" && !marking.current ? "var(--bad-t)" : "var(--warn)"}
           strokeWidth={HIGHLIGHTER_WIDTH} strokeOpacity=".42" vectorEffect="non-scaling-stroke"
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />}
       </svg>

@@ -27,7 +27,7 @@ test("switch arm and sequence in the workspace while keeping the attachment and 
   await expect(page.getByRole("region", { name: "Conversation" })).toContainText("housing.step");
   await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/commands") && response.status() === 202),
-    page.getByLabel("Language").selectOption("de"),
+    page.getByRole("button", { name: "Deutsch" }).click(),
   ]);
   await expect(page.getByText("Was möchten Sie heute tun?")).toBeVisible();
   await page.reload();

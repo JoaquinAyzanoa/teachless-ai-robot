@@ -7,12 +7,12 @@ from backend.app.workflows.ports import Assignment, Role
 
 
 def validate_assignment(
-    role: Role, assignment: Assignment, approved_revision: str | None,
+    role: Role, assignment: Assignment, authorized_revision: str | None,
 ) -> None:
     if assignment.operation == "edit_parameter" and (
-        role != "cad" or assignment.source_revision != approved_revision
+        role != "cad" or assignment.source_revision != authorized_revision
     ):
-        raise ValueError("Editing requires CAD and the approved source revision")
+        raise ValueError("Editing requires CAD and the current editable revision")
 
 
 @dataclass(frozen=True)

@@ -15,17 +15,19 @@ test("the imported STEP renders on a rotatable canvas", async ({ page }) => {
   const queued = snapshot.events.flatMap(({ event }: { event: { name?: string; value?: { operation: string } } }) =>
     event.name === "job.queued" ? [event.value?.operation] : []);
   expect(queued).toEqual(["preview_step"]);
-  const start = await canvas.screenshot();
+  // Compare the rendered part without the hoverable control over the canvas.
+  const screenshot = { style: ".viewer-reset { visibility: hidden; }" };
+  const start = await canvas.screenshot(screenshot);
   const bounds = await canvas.boundingBox();
   if (!bounds) throw new Error("Missing viewport bounds");
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * .67, bounds.y + bounds.height * .45, { steps: 5 });
   await page.mouse.up();
-  const after = await canvas.screenshot();
+  const after = await canvas.screenshot(screenshot);
   expect(after.equals(start)).toBe(false);
   await page.getByRole("button", { name: "Reset view" }).click();
-  expect((await canvas.screenshot()).equals(start)).toBe(true);
+  expect((await canvas.screenshot(screenshot)).equals(start)).toBe(true);
 });
 
 test("drop a STEP anywhere in the conversation while keeping the compose draft", async ({ page }) => {

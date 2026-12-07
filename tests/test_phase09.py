@@ -257,6 +257,74 @@ def test_only_the_drawing_from_the_latest_sketch_can_be_approved(tmp_path, monke
     assert jobs.claim().payload == {"artifact_id": "mesh-corrected", "source_id": "photo"}
 
 
+@pytest.mark.parametrize("reply_in_chat", [False, True])
+def test_director_asks_about_stalled_sketch_then_cad_resumes(tmp_path, monkeypatch, reply_in_chat):
+    monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
+    jobs = service_jobs()
+    store = ArtifactStore(tmp_path)
+    session = jobs.create_session({"locale": "en"})
+    image = tmp_path / "photo.png"
+    Image.new("RGB", (40, 20)).save(image)
+    photo = store.seal(image, "source", "png")
+    region = {"xmin": .2, "xmax": .4, "ymin": .2, "ymax": .4}
+    label = "Pocket offset from the bottom edge"
+    sketch = Sketch.model_validate({"views": ["top"], "observations": [
+        {"kind": "numeric", "field_id": "offset", "feature_id": "pocket", "label": label,
+         "value": 20, "unit": "mm", "source": "technician", "region": region},
+        {"kind": "numeric", "field_id": "width", "feature_id": "plate", "label": "Overall plate width",
+         "value": 40, "unit": "mm", "region": region},
+    ]})
+    with jobs.db.transaction() as conn:
+        jobs.insert_artifact(conn, session, photo)
+        jobs.event(conn, session, {"type": "CUSTOM", "name": "artifact.uploaded", "value": {"artifact_id": photo.id}})
+    jobs.submit(session, "read", "chat", {"message": "Read the sketch", "artifact_id": photo.id}, None)
+    read = jobs.claim()
+    observation = sketch_publication(store, read, sketch, photo.id, photo.id, (40, 20), photo.revision)
+    assert publish(jobs, read, observation) == "completed"
+    source_id = observation.artifacts[0].id
+    build = jobs.claim()
+    assert build.operation == "build_original"
+    blocked = {"type": "CUSTOM", "name": "cad.reconstructed", "value": {
+        "revision_id": "draft", "source_id": source_id, "passed": False, "stop_reason": "no_progress",
+        "comparison": {"discrepancies": [{"field_id": "offset", "field_label": label,
+                                        "reason": "measurement-difference", "expected_mm": 20, "actual_mm": 8}]},
+    }}
+    assert publish(jobs, build, Publication(events=(blocked,))) == "completed"
+    director = jobs.claim()
+    assert director is not None and director.operation == "clarify_sketch"
+    follow_up = asyncio.run(run_job(jobs, store, director))
+    assert publish(jobs, director, follow_up) == "completed"
+    question, card = follow_up.events
+    assert question["name"] == "chat.reply" and question["value"]["author"] == "director"
+    assert all(text in question["value"]["text"] for text in (label, "20 mm", "8 mm", "?"))
+    assert card["name"] == "sketch.ready"
+    assert card["value"]["clarifies"] == source_id
+    assert card["value"]["missing"][0]["region"] == region
+    assert jobs.claim() is None
+
+    answer = {"offset": {"kind": "numeric", "value": 8, "unit": "mm"}}
+    if reply_in_chat:
+        class TextOnly:
+            async def complete(self, prompt, messages, tools):
+                assert "8 mm from the bottom edge" in messages[0]["content"]
+                return "tool_use", [{"type": "tool_use", "name": "submit_result", "id": "reply",
+                                     "input": {"answers": answer}}]
+
+        jobs.submit(session, "correct", "chat", {"message": "8 mm from the bottom edge", "artifact_id": photo.id}, None)
+        response = jobs.claim()
+        resumed = asyncio.run(run_job(jobs, store, response, TextOnly()))
+    else:
+        jobs.submit(session, "correct", "answer_fields", {
+            "artifact_id": card["value"]["artifact_id"], "review_id": card["value"]["review_id"], "answers": answer,
+        }, None)
+        response = jobs.claim()
+        resumed = asyncio.run(run_job(jobs, store, response))
+    assert publish(jobs, response, resumed) == "completed"
+    revised = Sketch.model_validate(json.loads(store.path(resumed.artifacts[0].path).read_text())["sketch"])
+    assert [item.value_mm for item in revised.observations] == [8, 40]
+    assert jobs.claim().operation == "build_original"
+
+
 def test_continue_after_correcting_a_sketch_keeps_its_review_and_then_guides_editing(tmp_path, monkeypatch):
     monkeypatch.setenv("TEACHLESS_DATA_DIR", str(tmp_path))
     jobs = service_jobs()

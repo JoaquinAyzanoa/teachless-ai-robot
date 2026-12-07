@@ -1,0 +1,111 @@
+/* ============================================================
+   skill-ui - design tokens
+   ============================================================
+   Copy this file into a new project and you have the brand's
+   colour, type and depth system. Pair it with starter.css for
+   the components.
+
+   If the project already defines these tokens in its own
+   stylesheet, do not paste this in on top - just use
+   var(--token).
+
+   Rule, everywhere: write var(--token). A hex literal in a
+   component is a bug, even when it happens to match.
+
+   The balance: roughly 70% white and ice blue, 20% navy and ink,
+   at most 10% accent. If a screen feels loud, this is usually
+   what slipped.
+   ============================================================ */
+
+:root {
+
+  /* ---- Surfaces --------------------------------------------
+     Sections alternate between --bg and --soft down the page. Two white
+     sections in a row read flat; two ice-blue ones in a row read grey.
+     ------------------------------------------------------ */
+  --bg:        #ffffff;                      /* page background */
+  --soft:      #f3f7fc;                      /* ice blue: alternating sections, icon tiles */
+  --card:      #ffffff;                      /* card and panel background */
+  --raise:     #f3f7fc;                      /* hovered nav items, small raised fills */
+
+  /* ---- Lines ----------------------------------------------- */
+  --line:      #e2e9f2;                      /* default 1px border: cards, panels, inputs */
+  --line2:     #cfd9e6;                      /* stronger border: buttons, dividers */
+
+  /* ---- Text ------------------------------------------------
+     Three levels, and that is all. Do not introduce a fourth grey.
+     ------------------------------------------------------ */
+  --fg:        #0b1b33;                      /* headings and body text */
+  --fg2:       #3d4b61;                      /* secondary text, leads, copy in cards */
+  --mute:      #6b7890;                      /* captions, labels, timestamps */
+  --ink:       #0b1b33;                      /* deepest text; also text on status fills */
+
+  /* ---- Brand colours ---------------------------------------
+     --cyan and --teal look alike in a swatch and are NOT interchangeable.
+     --cyan is dark enough to carry text on white. --teal is not.
+     ------------------------------------------------------ */
+  --cyan:      #0a85d4;                      /* links, focus rings, accent text on white */
+  --teal:      #00c2f0;                      /* graphics and logo mark ONLY - never text */
+  --blue:      #1a6ff0;                      /* eyebrows, icons, solid buttons in email */
+  --navy:      #0d2a52;                      /* dark panels, primary button for companies */
+  --on-acc:    #ffffff;                      /* text on gradient and navy surfaces */
+
+  /* ---- Status ----------------------------------------------
+     The plain tokens are FILLS, and a fill carries dark text (--ink), not
+     white. The -t variants are the darker tones for coloured text on white.
+     Never use a fill colour as a text colour.
+     ------------------------------------------------------ */
+  --ok:        #34d399;                      /* confirmed, published */
+  --warn:      #fbbf24;                      /* waitlist, pending */
+  --bad:       #f87171;                      /* cancelled, failed */
+  --ok-t:      #0f8a5f;                      /* green text on white */
+  --warn-t:    #b45309;                      /* amber text on white */
+  --bad-t:     #dc2626;                      /* red text on white */
+
+  /* ---- The gradient ----------------------------------------
+     95 degrees, turquoise left, blue right. Always that direction.
+     Three sanctioned uses, and no others:
+       1. the primary community button (.btn.pri)
+       2. ONE highlighted word in ONE headline per view (.grad)
+       3. key figures (.kpi b), written <b class="num grad">
+     Only use 1 comes from the stylesheet. Uses 2 and 3 need the
+     .grad class written on the element by hand - the CSS will not
+     apply it for you.
+     Uses 1 and 3 are separate budgets - they do not spend the
+     headline's one gradient word. Outside these three the gradient
+     is not a surface treatment.
+     ------------------------------------------------------ */
+  --grad:      linear-gradient(95deg, #00b4ea, var(--blue));
+                                             /* the only gradient in the system */
+
+  /* ---- Shadows ---------------------------------------------
+     Navy-tinted, never black. On feature cards the shadow appears only on
+     hover - at rest the card is held by its border.
+     ------------------------------------------------------ */
+  --shadow:    0 1px 2px rgba(13,42,82,.05), 0 8px 28px -12px rgba(13,42,82,.16);
+                                             /* cards and panels at rest */
+  --shadow-lg: 0 2px 4px rgba(13,42,82,.05), 0 24px 50px -20px rgba(13,42,82,.35);
+                                             /* cards lifted on hover, large panels */
+
+  /* ---- Type families ---------------------------------------
+     Loaded locally through @fontsource-variable. Never add a <link> to
+     Google Fonts: the site makes no outside font requests, which is part
+     of its GDPR posture.
+     ------------------------------------------------------ */
+  --display:   "Outfit Variable", "Outfit", system-ui, sans-serif;
+                                             /* Outfit: headings and key figures */
+  --body:      "Inter Variable", "Inter", system-ui, sans-serif;
+                                             /* Inter: everything else */
+
+  /* ---- Gutters ---------------------------------------------
+     Safe-area insets so content clears the notch. .wrap already applies them.
+     ------------------------------------------------------ */
+  --gut:       max(16px, env(safe-area-inset-left, 0px));
+                                             /* left gutter */
+  --gutr:      max(16px, env(safe-area-inset-right, 0px));
+                                             /* right gutter */
+
+  /* The dark look was retired on 19 Oct 2026. No pure black, no
+     neon, no dark page background. */
+  color-scheme: light;
+}

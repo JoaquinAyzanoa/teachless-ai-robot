@@ -7,9 +7,10 @@ import { SketchOverlay, type Sketch } from "../sketch/SketchOverlay";
 import { OriginalPlayback, ScenarioGrid } from "../simulation/ScenarioGrid";
 import type { Result, validationHistory } from "../simulation/validation";
 import type { EvidenceTarget } from "../evidence/PointGraph";
-import { DrawingView, type MarkedDrawing, type Drawing } from "../drawing/DrawingView";
+import { DrawingView, type MarkedDrawing, type Drawing, type VariantDrawing } from "../drawing/DrawingView";
 import { Comparison, type Reconstruction } from "../viewer/Comparison";
 import type { MeshData } from "../viewer/mesh";
+import { TraceIcon } from "./ChatActivity";
 
 const PointGraph = lazy(() => import("../evidence/PointGraph").then(({ PointGraph }) => ({ default: PointGraph })));
 const PartViewer = lazy(() => import("../viewer/PartViewer").then(({ PartViewer }) => ({ default: PartViewer })));
@@ -26,13 +27,14 @@ function latestJobEvent(events: SessionEvent[], operation: string, artifactId: s
       custom(event, "job.cancel")?.state === "cancelled"))?.event ?? queued?.event : undefined;
 }
 
-export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, marked, onMark, evidence, closeEvidence,
-  validation, cellVersion, selectedBatch, inspectSimulation }: {
+export function Workspace({ copy, locale, session, attachment, events, sketchFocus, revision, variant, marked, onMark, evidence, closeEvidence,
+  validation, cellVersion, selectedBatch, inspectSimulation, attachSource }: {
   copy: Copy; locale: Locale; session: string; attachment: Attachment | null; events: SessionEvent[]; sketchFocus: string | null; revision: string | null;
-  evidence: EvidenceTarget | null; closeEvidence: () => void;
+  evidence: EvidenceTarget | null; closeEvidence: () => void; variant?: VariantDrawing;
   marked: MarkedDrawing | null; onMark: (drawing: MarkedDrawing) => void;
   validation: ReturnType<typeof validationHistory>; cellVersion?: string; selectedBatch?: string;
   inspectSimulation: (id?: string) => void;
+  attachSource: () => void;
 }) {
   const originalMeshId = events.map(({ event }) => custom(event, "mesh.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id)?.artifact_id as string | undefined;
@@ -69,8 +71,9 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   const sketch = events.map(({ event }) => custom(event, "sketch.ready"))
     .reverse().find((value) => value?.source_id && value.source_id === attachment?.artifact_id) as Sketch | undefined;
   const drawingSource = sketch?.artifact_id ?? attachment?.artifact_id;
+  const reconstructionSource = sketch?.clarifies ?? drawingSource;
   const reconstruction = (showAdvanced ? [...attachmentEvents].reverse().map(({ event }) => custom(event, "cad.reconstructed"))
-    .find((value) => value && value.source_id === drawingSource && !unattended.has(value.revision_id)) : undefined) as Reconstruction | undefined;
+    .find((value) => value && value.source_id === reconstructionSource && !unattended.has(value.revision_id)) : undefined) as Reconstruction | undefined;
   const unverifiedSketch = !step && reconstruction?.passed === false && reconstruction.mesh ? reconstruction : undefined;
   const draftOpen = unverifiedSketch != null && unverifiedSketch.revision_id === draftRevision;
   const originalDrawing = events.map(({ event }) => custom(event, "drawing.ready"))
@@ -110,23 +113,27 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
     }
   }
 
-  const variant = attachmentEvents.map(({ event }) => custom(event, "variant.ready"))
-    .reverse().find((value) => value && (value.revision_id === revision ||
-      value.parent_revision === revision)) as
-    (Drawing & { label: string; before_mm: number; after_mm: number; dependent_dimension?: {
-      parameter_id: "depth" | "floor-thickness"; before_mm: number; after_mm: number;
-    } }) | undefined;
   const drawing = variant ?? originalDrawing;
   const displayDrawing = drawing && [...events].reverse().map(({ event }) => custom(event, "drawing.sheet_ready"))
     .find((value) => value?.original_id === drawing.drawing_id) as
     Pick<Drawing, "drawing_id" | "mapping_id"> | undefined;
-  const automaticDrawingId = !variant && originalDrawing && (originalDrawing.auto_open || !step)
-    ? originalDrawing.drawing_id : undefined;
+  const draftDrawingId = variant?.revision_id !== revision ? variant?.drawing_id : undefined;
+  const automaticDrawingId = draftDrawingId ?? (!variant && originalDrawing && (originalDrawing.auto_open || !step)
+    ? originalDrawing.drawing_id : undefined);
+  const clarificationId = sketch?.clarifies && sketch.artifact_id;
+  useEffect(() => {
+    if (clarificationId) setDraftRevision(undefined);
+  }, [clarificationId]);
   useEffect(() => {
     if (!automaticDrawingId) return;
     setDrawingOpen(true);
     setComparisonOpen(false);
-  }, [automaticDrawingId]);
+    if (draftDrawingId) {
+      setPlayingOriginal(false);
+      setVariantOpen(false);
+      setDraftRevision(undefined);
+    }
+  }, [automaticDrawingId, draftDrawingId]);
   const candidateEvent = [...attachmentEvents].reverse().find(({ event }) =>
     custom(event, "candidate.ready")?.geometry_revision === revision || custom(event, "candidate.pending")?.revision_id === revision);
   const program = candidateEvent && custom(candidateEvent.event, "candidate.ready");
@@ -157,28 +164,31 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
   }, [meshId, session]);
 
   const model = mesh?.id === meshId ? mesh?.data : null;
-  return <section className="panel workspace" aria-label={copy.workspace}>
+  return <section id="workspace-pane" className="platform workspace" aria-label={copy.workspace}>
     <header className="workspace-header">
-      <h2>{copy.workspace}</h2>
+      <div className="workspace-heading">
+        <span className="panel-icon"><TraceIcon name="cad" size={18} /></span>
+        <h2>{copy.workspace}</h2>
+      </div>
       <div className="actions workspace-actions">
-        {(program || scenariosVisible) && <button aria-pressed={scenariosVisible} onClick={() => {
+        {(program || scenariosVisible) && <button className="btn sm" aria-pressed={scenariosVisible} onClick={() => {
           inspectSimulation();
           setShowScenarios(!scenariosVisible);
         }}>
           {scenariosVisible ? copy.showSource : copy.scenarios}
         </button>}
         {attachment && !evidence && !scenariosVisible && <>
-          {canPlayOriginal && <button onClick={() => void toggleOriginal()}>
+          {canPlayOriginal && <button className="btn sm" onClick={() => void toggleOriginal()}>
             {playingOriginal ? copy.showSource : copy.playOriginal}
           </button>}
-          {variant && <button onClick={() => {
+          {variant && <button className="btn sm" onClick={() => {
             setVariantOpen(!variantOpen);
             setDraftRevision(undefined);
             setDrawingOpen(false);
             setPlayingOriginal(false);
             setComparisonOpen(false);
           }}>{variantOpen ? copy.showSource : copy.showVariant}</button>}
-          {drawing && <button onClick={() => {
+          {drawing && <button className="btn sm" onClick={() => {
             setDraftRevision(undefined);
             setDrawingOpen(playingOriginal || !drawingOpen);
             setPlayingOriginal(false);
@@ -186,10 +196,10 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
           }}>
             {drawingOpen && !playingOriginal ? copy.showSource : copy.showDrawing}
           </button>}
-          {reconstruction?.original_mesh && <button onClick={() => setComparisonOpen(!comparisonOpen)}>
+          {reconstruction?.original_mesh && <button className="btn sm" onClick={() => setComparisonOpen(!comparisonOpen)}>
             {comparisonOpen ? copy.closeComparison : copy.compare}
           </button>}
-          {unverifiedSketch && <button aria-pressed={draftOpen} onClick={() => {
+          {unverifiedSketch && <button className="btn sm" aria-pressed={draftOpen} onClick={() => {
             setDraftRevision(draftOpen ? undefined : unverifiedSketch.revision_id);
             setDrawingOpen(false);
             setVariantOpen(false);
@@ -198,7 +208,7 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
       </div>
     </header>
     {evidence ? <div>
-      <button onClick={closeEvidence}>{copy.closeEvidence}</button>
+      <button className="btn sm" onClick={closeEvidence}>{copy.closeEvidence}</button>
       <Suspense fallback={<p>{copy.evidencePending}</p>}>
         <PointGraph key={JSON.stringify(evidence)} session={session} target={evidence} copy={copy} />
       </Suspense>
@@ -253,6 +263,13 @@ export function Workspace({ copy, locale, session, attachment, events, sketchFoc
             ? <img src={artifactUrl(session, attachment.artifact_id)} alt={attachment.filename} />
             : <p>{error ? copy.viewerError : preview?.type === "RUN_ERROR" ? copy.stepError : copy.preparingMesh}</p>}
         </div>}
-    </div> : <div className="canvas"><p>{copy.empty}</p></div>}
+    </div> : <div className="empty workspace-empty">
+      <div>
+        <span className="workspace-empty-icon"><TraceIcon name="cad" size={26} /></span>
+        <h3>{copy.emptyTitle}</h3>
+        <p>{copy.empty}</p>
+        <button className="btn navy" type="button" onClick={attachSource}>{copy.attach}</button>
+      </div>
+    </div>}
   </section>;
 }

@@ -4,6 +4,7 @@ import {
   Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { brandColor } from "../brand/color";
 import { geometryFor, triangleFace, type MeshData } from "./mesh";
 
 export type Highlight = { face: string; color: string };
@@ -40,20 +41,20 @@ export function PartViewer({ data, copy, onFace, overlay, focus, highlights, ins
     renderer.domElement.setAttribute("aria-label", copy.modelView);
     element.appendChild(renderer.domElement);
     const scene = new Scene();
-    scene.background = new Color("#f3f7fc");
+    scene.background = new Color(brandColor("--soft"));
     const geometry = geometryFor(data);
-    const material = new MeshStandardMaterial({ color: "#5186bb", roughness: .48, metalness: .12 });
+    const material = new MeshStandardMaterial({ color: brandColor("--blue"), roughness: .48, metalness: .12 });
     const object = new Mesh(geometry, material);
-    scene.add(object, new AmbientLight(0xffffff, 1.45));
+    scene.add(object, new AmbientLight(brandColor("--bg"), 1.45));
     const overlayGeometry = overlay ? geometryFor(overlay) : null;
     const overlayMaterial = overlayGeometry ? new MeshStandardMaterial({
-      color: "#e25358", transparent: true, opacity: .43, depthWrite: false,
+      color: brandColor("--bad-t"), transparent: true, opacity: .43, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1,
     }) : null;
     if (overlayGeometry && overlayMaterial) {
       scene.add(new Mesh(overlayGeometry, overlayMaterial));
     }
-    const key = new DirectionalLight(0xffffff, 2.4);
+    const key = new DirectionalLight(brandColor("--bg"), 2.4);
     key.position.set(1, -3, 5);
     scene.add(key);
     const sphere = geometry.boundingSphere;
@@ -154,7 +155,7 @@ export function PartViewer({ data, copy, onFace, overlay, focus, highlights, ins
   return <div className="viewer">
     <div className="viewport" ref={mount} />
     {unavailable && <p role="alert">{copy.viewerError}</p>}
-    <button type="button" className="viewer-reset" disabled={unavailable}
+    <button type="button" className="btn viewer-reset" disabled={unavailable}
       onClick={() => controlsRef.current?.reset()}>{copy.resetView}</button>
   </div>;
 }

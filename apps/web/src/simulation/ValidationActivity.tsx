@@ -10,13 +10,15 @@ export function ValidationActivity({ run, copy, locale, inspect }: {
   const title = `${copy.validationRun} ${number}`;
   const passed = batch.results.filter(({ status }) => status === "passed").length;
   return <article className="chat-activity validation-activity" aria-label={title}>
-    <header><strong>{title}</strong><span>{passed}/8 {copy.passed.toLocaleLowerCase(locale)}</span></header>
+    <header><strong>{title}</strong><span className={`pill ${passed === 8 ? "p-ok" : "p-warn"}`}>
+      {passed}/8 {copy.passed.toLocaleLowerCase(locale)}
+    </span></header>
     <p>{height == null ? copy.standardTransfer : `${copy.transferHeight} · ${height} mm`}</p>
     {batch.grip_profile === "gradual" && <p>{copy.gradualGrip}</p>}
     <ValidationOutcome batch={batch} copy={copy} locale={locale} />
     {batch.proposal && <p><b>{proposalOrigin(batch.proposal, copy)}</b> · {proposalDescription(batch.proposal, copy, locale)}</p>}
     <div className="validation-links">
-      <button className="activity-action" type="button" onClick={inspect}>{copy.viewScenarios}</button>
+      <button className="btn activity-action" type="button" onClick={inspect}>{copy.viewScenarios}</button>
       <details>
         <summary>{copy.scenarioResults}</summary>
         <ul>

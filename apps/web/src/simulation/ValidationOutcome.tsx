@@ -89,7 +89,7 @@ export function ValidationOutcome({ batch, copy, locale, showRecovery = true, in
         const scenario = example ? scenarioLabel(example.scenario_id, copy) : "";
         return <li key={action}>
           {example && inspectScenario
-            ? <button type="button" className="activity-action" onClick={() => inspectScenario(example.scenario_id)}>
+            ? <button type="button" className="btn activity-action" onClick={() => inspectScenario(example.scenario_id)}>
               {copy.openFailureScenario.replace("{scenario}", scenario)}
             </button>
             : scenario && <b>{scenario} ·</b>}

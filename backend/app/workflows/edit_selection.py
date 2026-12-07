@@ -28,6 +28,7 @@ class EditRequest(Contract):
     dimension_id: Identifier
     reference: Literal["min", "max", "center", "axis"] | None = None
     message: str = Field(min_length=1, max_length=12000)
+    artifact_id: Identifier | None = None
 
 
 class Intent(Contract):
@@ -102,19 +103,22 @@ def verify_variant(original, candidate, dimension, goal, reference, tolerance_mm
     return differences
 
 
-def approved_inputs(jobs, store, job, request: EditRequest):
+def editable_inputs(jobs, store, job, request: EditRequest):
     with jobs.db.connect() as conn:
         session = jobs.session_row(conn, job.session_id)
-        if session["active_revision"] != job.source_revision or not job.source_revision:
+        if not job.source_revision or not jobs.source_is_current(
+            conn, job.session_id, job.operation, job.source_revision, job.payload, session["active_revision"],
+        ):
             raise ValueError("The selected drawing is no longer active")
-        approved = conn.execute(
+        review = conn.execute(
             """SELECT artifact_ids_json FROM reviews WHERE session_id=? AND revision=?
-               AND decision='accept' AND kind IN ('original_drawing','variant_drawing')
+               AND (kind='original_drawing' AND decision='accept'
+                    OR kind='variant_drawing' AND (decision IS NULL OR decision IN ('accept','comment')))
                ORDER BY rowid DESC LIMIT 1""", (job.session_id, job.source_revision),
         ).fetchone()
-        if approved is None:
-            raise ValueError("Approve this drawing before editing")
-        ids = json.loads(approved["artifact_ids_json"])
+        if review is None:
+            raise ValueError("Approve the original drawing before editing")
+        ids = json.loads(review["artifact_ids_json"])
         rows = {r["kind"]: r for r in (jobs.artifact(job.session_id, a) for a in ids)}
         if request.mapping_id != rows["drawing_map"]["id"] and not conn.execute(
             """SELECT 1 FROM events WHERE session_id=? AND json_extract(payload_json,'$.name')='drawing.sheet_ready'
@@ -194,7 +198,7 @@ def pocket_bore_cuts(report, cavity):
 
 async def edit(jobs, store, job, provider, *, load_context=None):
     request = EditRequest.model_validate(job.payload)
-    rows, dimension = approved_inputs(jobs, store, job, request)
+    rows, dimension = editable_inputs(jobs, store, job, request)
     original = read_json_output(store.path(rows["geometry_report"]["path"]))
     prior_plan = BuildProposal.model_validate_json(store.path(rows["cad_proposal"]["path"]).read_bytes())
     audit = job_audit(jobs, job)

@@ -1,6 +1,6 @@
 import type { BaseEvent } from "@ag-ui/core";
 import type { SessionEvent } from "../api/session";
-import { displayExplanation, geometryReason, operationError, scenarioLabel, simulationReason, validationInterruption } from "../i18n/labels";
+import { dimensionLabel, displayExplanation, geometryReason, operationError, scenarioLabel, simulationReason, validationInterruption } from "../i18n/labels";
 import type { Copy } from "../i18n/text";
 import { custom, previouslyApprovedDrawings } from "./sessionReducer";
 
@@ -31,6 +31,7 @@ const operationLabels: Partial<Record<string, keyof Copy>> = {
   propose_grip_adjustment: "analyzeGrip",
   simulate_reference: "originalSimulation", prepare_step_simulation: "originalSimulation",
   prepare_release: "finalReview", answer_fields: "missingMeasures", review_rules: "ruleReview",
+  clarify_sketch: "clarifySketch",
   correct_rule: "calculatePoints", status_probe: "workerStatus",
 };
 
@@ -60,6 +61,7 @@ export function traceTitle(activity: Activity, copy: Copy) {
 function actorFor(operation?: string): Actor {
   switch (operation) {
     case "chat":
+    case "clarify_sketch":
     case "propose_grip_adjustment": return "director";
     case "build_original":
     case "build_step_original":
@@ -167,6 +169,9 @@ function stepFor(seq: number, event: BaseEvent, copy: Copy): Step | undefined {
 
   const drawing = custom(event, "drawing.ready");
   if (drawing) return { seq, kind: "output", label: copy.reviewReady, actor: "cad" };
+  const variant = custom(event, "variant.ready");
+  if (typeof variant?.label === "string") return { seq, kind: "output", label: copy.draftSaved, actor: "cad",
+    detail: [`${dimensionLabel(variant.label)} · ${variant.before_mm} → ${variant.after_mm} mm`] };
   const geometry = custom(event, "cad.reconstructed");
   const cadProposal = typeof geometry?.cad_proposal === "string" ? geometry.cad_proposal : undefined;
   if (geometry) {
@@ -204,7 +209,7 @@ export function chatActivity(events: SessionEvent[], copy: Copy) {
     const drawing = custom(event, "drawing.ready");
     if (drawing) state.drawingRevision = drawing.revision_id;
     if (step) {
-      state.steps.push(step);
+      if (state.operation !== "edit_parameter" || !custom(event, "drawing.ready")) state.steps.push(step);
       if (step.actor && (state.operation === "chat" || step.kind === "handoff")) state.actor = step.actor;
     }
     const stage = custom(event, "workflow.stage")?.stage;
